@@ -71,6 +71,10 @@ function dateStr(d, long) {
   const o = long ? { weekday: 'short', month: 'short', day: 'numeric' } : { weekday: 'short', month: 'numeric', day: 'numeric' };
   try { return new Intl.DateTimeFormat(S.lang === 'ja' ? 'ja-JP' : 'en-GB', o).format(d); } catch (_) { return d.toDateString(); }
 }
+function dateTab(d) {
+  const o = { month: 'numeric', day: 'numeric' }, w = { weekday: 'short' }, loc = S.lang === 'ja' ? 'ja-JP' : 'en-GB';
+  try { return esc(new Intl.DateTimeFormat(loc, o).format(d)) + '<i>' + esc(new Intl.DateTimeFormat(loc, w).format(d)) + '</i>'; } catch (_) { return esc(d.toDateString()); }
+}
 function timeStr(iso) {
   const d = new Date(iso); if (isNaN(d)) return '';
   const hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
@@ -352,15 +356,17 @@ function tideView() {
     if (isToday && nowMin >= 0 && nowMin < 1440) { const nx = X(nowMin); svg += `<line class="c-now" x1="${nx}" x2="${nx}" y1="0" y2="${Hh - bot}"/><circle class="c-nowdot" cx="${nx}" cy="${Y(dd.H(nowMin))}" r="5"/>`; }
     svg += '</svg>';
   }
+  /* One cell per stepN hours (not per hour), so labels fit inside their own cell and never cross the grid lines. */
   const cells = [[], [], [], []];
   dd.wx.forEach((w, h) => {
-    const cur = isToday && h === curH ? ' cur' : '', show = h % stepN === 0, strong = w.w != null && w.w >= 8 ? ' strong' : '';
-    cells[0].push(`<div class="hh${cur}">${show ? pad(h) : ''}</div>`);
-    cells[1].push(`<div class="${cur.trim()}">${show ? w.g : ''}</div>`);
-    cells[2].push(`<div class="num${cur}">${show ? num0(w.t, (v) => Math.round(v) + '°') : ''}</div>`);
-    cells[3].push(`<div class="num${cur}${strong}"${w.d != null ? ` title="${Math.round(w.d)}°"` : ''}>${!show ? '' : w.w == null ? '–' : windArrow(w.d) + Math.round(w.w)}</div>`);
+    if (h % stepN !== 0) return;
+    const cur = isToday && curH >= h && curH < h + stepN ? ' cur' : '', strong = w.w != null && w.w >= 8 ? ' strong' : '';
+    cells[0].push(`<div class="hh${cur}">${pad(h)}</div>`);
+    cells[1].push(`<div class="${cur.trim()}">${w.g}</div>`);
+    cells[2].push(`<div class="num${cur}">${num0(w.t, (v) => Math.round(v) + '°')}</div>`);
+    cells[3].push(`<div class="num${cur}${strong}"${w.d != null ? ` title="${Math.round(w.d)}°"` : ''}>${w.w == null ? '–' : windArrow(w.d) + Math.round(w.w)}</div>`);
   });
-  const hrs = cells.map((c) => `<div class="hrs${stepN > 1 ? ' thin' : ''}">${c.join('')}</div>`).join('');
+  const hrs = cells.map((c) => `<div class="hrs${stepN > 1 ? ' thin' : ''}" style="grid-template-columns:repeat(${24 / stepN},minmax(0,1fr))">${c.join('')}</div>`).join('');
   const ws = dd.wx.filter((w) => w.w != null).map((w) => w.w), maxW = ws.length ? Math.max.apply(null, ws) : null;
   const wn = dd.wx[Math.min(23, Math.max(0, curH))];
   let stats = '';
@@ -386,7 +392,7 @@ function tideView() {
       const ts = d2.wx.filter((w) => w.t != null).map((w) => w.t);
       l2 = d2.wx[12].g; l3 = ts.length ? Math.round(Math.max.apply(null, ts)) + '° / ' + Math.round(Math.min.apply(null, ts)) + '°' : '–';
     } else { const hs = d2.ext.filter((e) => e.hi); l2 = T('tn')[d2.tn]; l3 = (hs.length ? Math.round(Math.max.apply(null, hs.map((e) => e.h))) : '-') + ' cm'; }
-    week += `<button data-act="day" data-v="${i}" aria-pressed="${i === S.day}"><b>${esc(i === 0 ? T('today') : dateStr(d2.start))}</b><span>${esc(l2)}</span><span class="num">${esc(l3)}</span></button>`;
+    week += `<button data-act="day" data-v="${i}" aria-pressed="${i === S.day}"><b>${i === 0 ? esc(T('today')) : dateTab(d2.start)}</b><span>${esc(l2)}</span><span class="num">${esc(l3)}</span></button>`;
   }
   let note;
   if (mode === 'sample') note = `<span class="err">${esc(T('fcSample'))}</span>`;
