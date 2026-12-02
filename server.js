@@ -107,12 +107,27 @@ function createApp(opts = {}) {
   }
 
   /* ---------- new-spot discovery from photo locations ---------- */
-  const MIN_POSTS = Number(process.env.CANDIDATE_MIN_POSTS) || 10;
-  const MIN_ANGLERS = Number(process.env.CANDIDATE_MIN_ANGLERS) || 3;
+  /* A place is "ready" for the admin when photos come from 10+ different anglers, or 20+ photos from one angler. */
+  const MIN_ANGLERS = Number(process.env.CANDIDATE_MIN_ANGLERS) || 10;
+  const MIN_SOLO = Number(process.env.CANDIDATE_MIN_SOLO) || 20;
+  const NEAR_KM = 0.6;
+  const activeSpotNear = (lat, lng, spots) => (spots || q('SELECT lat,lng FROM spots WHERE active=1 AND lat IS NOT NULL').all()).some((s) => Math.abs(s.lat - lat) < 0.02 && Math.abs(s.lng - lng) < 0.03 && kmBetween(lat, lng, s.lat, s.lng) < NEAR_KM);
+  /* general location shown to everyone else: the centre of a ~5 km grid cell */
+  const coarse = (v) => Math.round((Math.floor(v / 0.05) * 0.05 + 0.025) * 1000) / 1000;
+  function notifyAdminsIfReady(candId) {
+    const c = q('SELECT notified_at,status FROM candidates WHERE id=?').get(candId);
+    if (!c || c.notified_at || c.status !== 'watching') return;
+    const st = q('SELECT COUNT(DISTINCT user_id) a, MAX(k) m FROM (SELECT user_id, COUNT(*) k FROM spot_hits WHERE cand_id=? GROUP BY user_id)').get(candId);
+    const hits = q('SELECT COUNT(*) n, COUNT(DISTINCT user_id) a FROM spot_hits WHERE cand_id=?').get(candId);
+    if (!(hits.a >= MIN_ANGLERS || (st.m || 0) >= MIN_SOLO)) return;
+    q('UPDATE candidates SET notified_at=? WHERE id=?').run(nowISO(), candId);
+    const now = nowISO();
+    for (const a of q("SELECT id FROM users WHERE role IN ('admin','owner')").all()) q('INSERT INTO inbox(user_id,kind,body,ref_text,created_at) VALUES(?,?,?,?,?)').run(a.id, 'new_spot', hits.n + '|' + hits.a, '', now);
+  }
   /* A catch photo carried GPS data. If it is not near a known spot, count it toward a hidden candidate place. The coordinates are never sent to ordinary users. */
   function trackHit(catchId, userId, lat, lng) {
     if (!validLat(lat) || !validLng(lng)) return;
-    for (const s of q('SELECT lat,lng FROM spots WHERE active=1 AND lat IS NOT NULL AND abs(lat-?)<0.02 AND abs(lng-?)<0.03').all(lat, lng)) if (kmBetween(lat, lng, s.lat, s.lng) < 0.6) return;
+    if (activeSpotNear(lat, lng)) return;
     tx(db, () => {
       let cand = null;
       for (const c of q('SELECT * FROM candidates WHERE abs(lat-?)<0.02 AND abs(lng-?)<0.03').all(lat, lng)) if (kmBetween(lat, lng, c.lat, c.lng) < 0.4) { cand = c; break; }
@@ -121,6 +136,7 @@ function createApp(opts = {}) {
       q('INSERT INTO spot_hits(cand_id,catch_id,user_id,lat,lng,created_at) VALUES(?,?,?,?,?,?)').run(cand.id, catchId, userId, lat, lng, nowISO());
       const avg = q('SELECT AVG(lat) a, AVG(lng) b FROM spot_hits WHERE cand_id=?').get(cand.id);
       q('UPDATE candidates SET lat=?, lng=? WHERE id=?').run(avg.a, avg.b, cand.id);
+      notifyAdminsIfReady(cand.id);
     });
   }
 
@@ -246,9 +262,14 @@ function createApp(opts = {}) {
       for (const l of q(`SELECT catch_id,user_id FROM catch_likes WHERE catch_id IN (${ph})`).all(...ids)) (likes[l.catch_id] = likes[l.catch_id] || []).push(l.user_id);
       for (const c of q(`SELECT * FROM catch_comments WHERE catch_id IN (${ph}) ORDER BY created_at`).all(...ids)) (comments[c.catch_id] = comments[c.catch_id] || []).push({ id: c.id, u: c.user_id, t: c.created_at, x: c.text });
     }
+    const spotPts = crow.some((c) => c.lat != null) ? q('SELECT lat,lng FROM spots WHERE active=1 AND lat IS NOT NULL').all() : [];
     const catches = crow.map((c) => {
       const showT = !!c.tackle_pub || c.by_user === uid;
+      /* map point: only for photos taken away from every public spot. The owner sees the exact spot, everyone else a general area. */
+      let pt;
+      if (c.lat != null && c.lng != null && !activeSpotNear(c.lat, c.lng, spotPts)) pt = c.by_user === uid ? { lat: c.lat, lng: c.lng, exact: true } : { lat: coarse(c.lat), lng: coarse(c.lng), exact: false };
       return {
+        pt,
         id: c.id, by: c.by_user, when: c.when_date, loc: { k: c.loc_k, v: c.loc_v }, fish: c.fish, size: c.size,
         photo: c.photo ? '/uploads/' + c.photo : '', cap: c.cap,
         tackle: showT ? { rod: c.rod, reel: c.reel, line: c.line, lure: c.lure, pub: !!c.tackle_pub } : { rod: '', reel: '', line: '', lure: '', pub: false },
@@ -575,10 +596,12 @@ function createApp(opts = {}) {
     const t = b.tackle || {};
     const photo = b.photo ? savePhoto(b.photo) : '';
     const id = rid();
-    q('INSERT INTO catches(id,by_user,when_date,loc_k,loc_v,fish,size,photo,cap,rod,reel,line,lure,tackle_pub,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(id, user.id, b.date, loc.k, lv, b.fish, size, photo, str(b.cap, { max: 240, name: 'cap' }), str(t.rod, { max: 60, name: 'rod' }), str(t.reel, { max: 60, name: 'reel' }), str(t.line, { max: 60, name: 'line' }), str(t.lure, { max: 60, name: 'lure' }), t.pub ? 1 : 0, nowISO());
     const g = b.gps;
-    if (g && typeof g.lat === 'number' && typeof g.lng === 'number') { try { trackHit(id, user.id, g.lat, g.lng); } catch (e) { console.warn('[spots] ' + e.message); } }
+    const hasGps = !!(g && validLat(g.lat) && validLng(g.lng));
+    const glat = hasGps ? Math.round(g.lat * 1e5) / 1e5 : null, glng = hasGps ? Math.round(g.lng * 1e5) / 1e5 : null;
+    q('INSERT INTO catches(id,by_user,when_date,loc_k,loc_v,fish,size,photo,cap,rod,reel,line,lure,tackle_pub,created_at,lat,lng) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, user.id, b.date, loc.k, lv, b.fish, size, photo, str(b.cap, { max: 240, name: 'cap' }), str(t.rod, { max: 60, name: 'rod' }), str(t.reel, { max: 60, name: 'reel' }), str(t.line, { max: 60, name: 'line' }), str(t.lure, { max: 60, name: 'lure' }), t.pub ? 1 : 0, nowISO(), glat, glng);
+    if (hasGps) { try { trackHit(id, user.id, glat, glng); } catch (e) { console.warn('[spots] ' + e.message); } }
     broadcast();
     return { id };
   });
@@ -768,8 +791,9 @@ function createApp(opts = {}) {
   });
 
   function candidateList() {
-    const rows = q(`SELECT c.id,c.lat,c.lng,c.created_at, COUNT(h.id) n, COUNT(DISTINCT h.user_id) anglers, MAX(h.created_at) last
-      FROM candidates c JOIN spot_hits h ON h.cand_id=c.id WHERE c.status='watching' GROUP BY c.id HAVING n>=? AND anglers>=? ORDER BY n DESC LIMIT 100`).all(MIN_POSTS, MIN_ANGLERS);
+    const rows = q(`SELECT c.id,c.lat,c.lng,c.created_at, COUNT(h.id) n, COUNT(DISTINCT h.user_id) anglers, MAX(h.created_at) last,
+      (SELECT MAX(k) FROM (SELECT COUNT(*) k FROM spot_hits WHERE cand_id=c.id GROUP BY user_id)) solo
+      FROM candidates c JOIN spot_hits h ON h.cand_id=c.id WHERE c.status='watching' GROUP BY c.id HAVING anglers>=? OR solo>=? ORDER BY n DESC LIMIT 100`).all(MIN_ANGLERS, MIN_SOLO);
     if (!rows.length) return [];
     const spots = q('SELECT id,en,ja,pref,lat,lng FROM spots WHERE active=1 AND lat IS NOT NULL').all();
     return rows.map((r) => {

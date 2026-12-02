@@ -273,6 +273,10 @@ function openDb(file) {
   if (v < 8) tx(db, () => {
     db.exec(`ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''; PRAGMA user_version=8`);
   });
+  /* v9: exact photo location on catches (never sent to other users) and a flag so admins are notified once per new place */
+  if (v < 9) tx(db, () => {
+    db.exec(`ALTER TABLE catches ADD COLUMN lat REAL; ALTER TABLE catches ADD COLUMN lng REAL; ALTER TABLE candidates ADD COLUMN notified_at TEXT; PRAGMA user_version=9`);
+  });
   seedSpots(db);
   /* Fill missing coordinates for built-in spots only; an admin's own edits are never overwritten. */
   const fill = db.prepare('UPDATE spots SET lat=?, lng=? WHERE id=? AND lat IS NULL');

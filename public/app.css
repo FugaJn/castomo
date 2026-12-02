@@ -285,6 +285,7 @@ footer{margin-top:28px;font-size:13px;color:var(--muted)}
 .thumb img,.thumb svg{width:100%;aspect-ratio:1;object-fit:cover;display:block}
 .thumb span{font-size:12px;padding:4px 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .thumb:hover{border-color:var(--accent)}
+.catchpin{background:var(--accent,#27466B);color:#fff;border:2px solid #fff;border-radius:50%;display:grid;place-items:center;font-size:14px;box-shadow:0 1px 4px rgba(0,0,0,.45)}
 .mypin{background:#7A3FBF;color:#fff;border:2px solid #fff;border-radius:50%;display:grid;place-items:center;font-size:15px;box-shadow:0 1px 4px rgba(0,0,0,.45)}
 .sheet .catch{border:0;box-shadow:none;background:transparent}
 .sheet .catch .photo{border-radius:6px}

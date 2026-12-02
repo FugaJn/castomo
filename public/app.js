@@ -494,7 +494,7 @@ function catchCard(x, detail) {
   const heart = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.6-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.4-7 10-7 10z"/></svg>';
   return `<article class="panel catch">${img}<div class="body"><div class="byline">${av(u)}<b>${profLink(u)}</b><span class="muted">· ${esc(dateStr(parseD(c.when)))}</span></div>
    <div class="tags">${feedBadges(x.info)}</div>
-   <div><h3>${esc(fName(c.fish))}${c.size ? ` · <span class="num">${c.size} cm</span>` : ''}</h3><span class="loc">${pin}${esc(locName(c.loc))}</span></div>
+   <div><h3>${esc(fName(c.fish))}${c.size ? ` · <span class="num">${c.size} cm</span>` : ''}</h3><span class="loc">${pin}${esc(locName(c.loc))}</span>${c.pt ? ` <span class="pill${c.pt.exact ? ' good' : ''}">${esc(T(c.pt.exact ? 'catchExact' : 'catchGeneral'))}</span>` : ''}</div>
    ${c.cap ? `<p>${esc(c.cap)}</p>` : ''}${tackle}
    <div class="actions"><button class="like" data-act="like" data-c="${c.id}" aria-pressed="${liked}" aria-label="${esc(T('likeLbl'))}">${heart}<span class="num">${c.likes.length}</span></button>
    ${detail === true ? `<b class="small">${esc(T('commentsN')(c.comments.length))}</b>` : `<button class="btn sm" data-act="togglec" data-c="${c.id}" aria-expanded="${open}">${esc(T('commentsN')(c.comments.length))}</button>`}
@@ -635,7 +635,7 @@ function initMap() {
   M.map.on('moveend', () => { clearTimeout(M.t); M.t = setTimeout(() => { const box = $('#mapside'); if (box && S.tab === 'map' && !S.mapSel && !S.sheet && !(document.activeElement && document.activeElement.id === 'mapq')) box.innerHTML = mapSideHtml(); }, 350); });
 }
 function syncMarkers() {
-  const sig = [S.spotsRev, S.spots.length, S.lang, S.mapWater, JSON.stringify(myPins()), isAdmin() && S.admin && S.admin.candidates ? S.admin.candidates.map((c) => c.id + c.n).join() : ''].join('|');
+  const sig = [S.spotsRev, S.spots.length, S.lang, S.mapWater, JSON.stringify(myPins()), (S.data.catches || []).filter((c) => c.pt).map((c) => c.id + (c.pt.exact ? 'x' : 'a')).join(), isAdmin() && S.admin && S.admin.candidates ? S.admin.candidates.map((c) => c.id + c.n).join() : ''].join('|');
   if (sig === M.sig) return;
   M.sig = sig;
   M.cluster.clearLayers(); M.pinLayer.clearLayers();
@@ -650,6 +650,16 @@ function syncMarkers() {
     const m = L.marker([c.lat, c.lng], { icon: L.divIcon({ className: 'candpin', html: '?', iconSize: [26, 26], iconAnchor: [13, 13] }), keyboard: true, title: T('ns_adminOnly') });
     m.on('click', () => { S.tab = 'admin'; S.adminTab = 'newspots'; render(); });
     m.bindTooltip(esc(T('ns_mapTip')(c.n)));
+    M.pinLayer.addLayer(m);
+  });
+  /* photos taken away from any listed spot: a general-area circle for others' catches, an exact pin for your own */
+  (S.data.catches || []).forEach((c) => {
+    if (!c.pt) return;
+    const m = c.pt.exact
+      ? L.marker([c.pt.lat, c.pt.lng], { icon: L.divIcon({ className: 'catchpin', html: '📷', iconSize: [28, 28], iconAnchor: [14, 14] }), keyboard: true, title: T('catchExact') })
+      : L.circle([c.pt.lat, c.pt.lng], { radius: 3000, weight: 2, dashArray: '5 5', color: '#E0412B', fillColor: '#E0412B', fillOpacity: 0.12, bubblingMouseEvents: false });
+    m.on('click', () => { S.sheet = { k: 'catchview', id: c.id }; render(); });
+    m.bindTooltip(esc(fName(c.fish) + ' · ' + T(c.pt.exact ? 'catchExact' : 'catchGeneral')));
     M.pinLayer.addLayer(m);
   });
   myPins().forEach((pn) => {
@@ -997,10 +1007,10 @@ function postSheet() {
 }
 function catchSheet() {
   return sheetWrap(`<h2>${esc(T('shareCatch'))}</h2><form data-form="catch" style="display:grid;gap:12px">
-   <label class="f">${esc(T('photoLbl'))}<input type="file" id="c-file" accept="image/*"><span class="hint">${esc(T('photoHint'))}</span></label><img class="prev" id="c-prev" alt="" hidden><p class="small muted" id="c-gps"${S.gps ? '' : ' hidden'}>📍 ${esc(T('gpsNote'))}</p>
+   <label class="f">${esc(T('photoLbl'))}<input type="file" id="c-file" accept="image/*"><span class="hint">${esc(T('photoHint'))}</span></label><img class="prev" id="c-prev" alt="" hidden><p class="small muted" id="c-gps"${S.gps ? '' : ' hidden'}>📍 ${esc(S.gps ? (spotAt(S.gps) ? T('gpsAtSpot')(spotAt(S.gps)[S.lang]) : T('gpsNote')) : '')}</p>
    <div class="two"><label class="f">${esc(T('species'))}<select id="c-fish">${fishOpts('seabass', true)}</select></label><label class="f">${esc(T('size'))}<input type="number" id="c-size" min="1" max="300"></label></div>
-   <div class="two"><label class="f">${esc(T('caught'))}<input type="date" id="c-date" required max="${todayStr()}" value="${todayStr()}"></label><label class="f">${esc(T('locLbl'))}<select id="c-loc">${spotOpts(homeSpotId(), { custom: true, area: true })}</select></label></div>
-   <label class="f" id="c-customwrap" hidden>${esc(T('customName'))}<input type="text" id="c-custom" maxlength="40"></label><p class="small muted">${esc(T('locNote'))}</p>
+   <div class="two"><label class="f">${esc(T('caught'))}<input type="date" id="c-date" required max="${todayStr()}" value="${S.shotDate && S.shotDate <= todayStr() ? S.shotDate : todayStr()}"></label><label class="f">${esc(T('locLbl'))}<select id="c-loc">${spotOpts(homeSpotId(), { custom: true, area: true })}</select></label></div>
+   <label class="f" id="c-customwrap" hidden>${esc(T('customName'))}<input type="text" id="c-custom" maxlength="40"></label><p class="small muted" id="c-datenote"${S.shotDate ? '' : ' hidden'}>🕒 ${esc(T('dateFromPhoto'))}</p><p class="small muted">${esc(T('locNote'))}</p>
    <label class="f">${esc(T('caption'))}<textarea id="c-cap" maxlength="240"></textarea></label>
    <div class="sec"><b class="small muted">${esc(T('tackleLbl'))}</b><div class="two"><label class="f">${esc(T('rod'))}<input type="text" id="c-rod" maxlength="60"></label><label class="f">${esc(T('reel'))}<input type="text" id="c-reel" maxlength="60"></label></div>
    <div class="two"><label class="f">${esc(T('lineLbl'))}<input type="text" id="c-line" maxlength="60"></label><label class="f">${esc(T('lureLbl'))}<input type="text" id="c-lure" maxlength="60"></label></div><label class="check"><input type="checkbox" id="c-pub"> ${esc(T('shareTackle'))}</label></div>${btnRow('closesheet', T('postCatch'))}</form>`);
@@ -1069,8 +1079,9 @@ function inboxSheet() {
   const list = (S.data.inbox || []);
   const fresh = S.inboxNew || [];
   const body = list.length ? list.map((m) => `<article class="fbmine"${fresh.indexOf(m.id) > -1 ? ' style="border:1px solid var(--accent)"' : ''}>
-    <div class="row" style="gap:8px"><span class="pill car">${esc(T('fromAdmin'))}</span><span class="muted small">${esc(timeStr(m.created_at))}</span></div>
-    <p class="fbtext">${esc(m.kind === 'moderation' ? T('modMsg')(m.body.split('|')[0], m.body.split('|')[1]) : m.body)}</p>
+    <div class="row" style="gap:8px"><span class="pill car">${esc(T(m.kind === 'new_spot' ? 'ns_inboxTag' : 'fromAdmin'))}</span><span class="muted small">${esc(timeStr(m.created_at))}</span></div>
+    <p class="fbtext">${esc(m.kind === 'moderation' ? T('modMsg')(m.body.split('|')[0], m.body.split('|')[1]) : m.kind === 'new_spot' ? T('ns_inboxMsg')(+m.body.split('|')[0], +m.body.split('|')[1]) : m.body)}</p>
+    ${m.kind === 'new_spot' && isAdmin() ? `<div class="row"><button class="btn sm primary" data-act="reviewspots">${esc(T('ns_review'))}</button></div>` : ''}
     ${m.ref_text ? `<p class="small muted">${esc(T(m.kind === 'moderation' ? 'aboutYourContent' : 'aboutYourFeedback'))}: ${esc(m.ref_text)}</p>` : ''}
     <div class="row" style="justify-content:flex-end"><button class="linkbtn small" data-act="delinbox" data-id="${m.id}">${esc(T('del'))}</button></div></article>`).join('') : `<p class="muted">${esc(T('inboxEmpty'))}</p>`;
   return sheetWrap(`<h2>${esc(T('inboxTitle'))}</h2>${body}<div class="row" style="justify-content:flex-end"><button class="btn" data-act="closesheet">${esc(T('close'))}</button></div>`);
@@ -1152,17 +1163,17 @@ function render() {
   else if (S.sheet && !keep.focus && ['auth', 'account', 'feedback', 'spot'].indexOf(S.sheet.k) > -1) { const f = $('.sheet input:not([type=hidden]),.sheet textarea'); if (f) f.focus(); }
   markRead();
 }
-function closeSheet() { S.sheet = null; S.photo = null; S.gps = null; }
+function closeSheet() { S.sheet = null; S.photo = null; S.gps = null; S.shotDate = ''; }
 function openRoom(key) { S.room = key; S.tab = 'chat'; S.sheet = null; S.focusId = 'chatin'; render(); load(); }
 
 /* ---------- GPS from the photo's EXIF block (read in the browser; the uploaded copy has all location data stripped) ---------- */
-function readGps(file) {
+function readGps(file) {  /* resolves { gps, date } - date is the day the photo was taken (YYYY-MM-DD) or '' */
   return new Promise((res) => {
     const fr = new FileReader();
     fr.onload = () => {
       try {
         const v = new DataView(fr.result); let o = 2;
-        if (v.getUint16(0) !== 0xFFD8) return res(null);
+        if (v.getUint16(0) !== 0xFFD8) return res({ gps: null, date: '' });
         while (o + 4 < v.byteLength) {
           const mk = v.getUint16(o), len = v.getUint16(o + 2);
           if (mk === 0xFFE1 && v.getUint32(o + 4) === 0x45786966) { res(parseExif(v, o + 10)); return; }
@@ -1170,23 +1181,45 @@ function readGps(file) {
           o += 2 + len;
         }
       } catch (e) { /* unreadable EXIF */ }
-      res(null);
+      res({ gps: null, date: '' });
     };
-    fr.onerror = () => res(null);
+    fr.onerror = () => res({ gps: null, date: '' });
     fr.readAsArrayBuffer(file.slice(0, 262144));
   });
 }
 function parseExif(v, t) {
   const le = v.getUint16(t) === 0x4949, u16 = (p) => v.getUint16(p, le), u32 = (p) => v.getUint32(p, le);
   const ifd = (off) => { const m = {}, n = u16(t + off); for (let i = 0; i < n; i++) { const e = t + off + 2 + i * 12; m[u16(e)] = { type: u16(e + 2), cnt: u32(e + 4), at: e + 8 }; } return m; };
-  const gp = ifd(u32(t + 4))[0x8825]; if (!gp) return null;
-  const g = ifd(u32(gp.at));
-  const rat = (e) => { const p = t + u32(e.at); let r = 0; for (let i = 0; i < 3; i++) r += (u32(p + i * 8) / (u32(p + i * 8 + 4) || 1)) / Math.pow(60, i); return r; };
-  const ch = (e) => String.fromCharCode(v.getUint8(e.at));
-  if (!g[2] || !g[4] || !g[1] || !g[3]) return null;
-  let lat = rat(g[2]), lng = rat(g[4]);
-  if (ch(g[1]) === 'S') lat = -lat; if (ch(g[3]) === 'W') lng = -lng;
-  return isFinite(lat) && isFinite(lng) && (lat || lng) ? { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6 } : null;
+  const top = ifd(u32(t + 4));
+  /* date the photo was taken: DateTimeOriginal, then DateTimeDigitized, then DateTime ("YYYY:MM:DD HH:MM:SS") */
+  const str = (e) => { if (!e || e.type !== 2 || e.cnt < 10) return ''; const p = e.cnt > 4 ? t + u32(e.at) : e.at; let r = ''; for (let i = 0; i < Math.min(e.cnt, 19); i++) r += String.fromCharCode(v.getUint8(p + i)); return r; };
+  let date = '';
+  try {
+    const sub = top[0x8769] ? ifd(u32(top[0x8769].at)) : {};
+    const m = /^(\d{4}):(\d{2}):(\d{2})/.exec(str(sub[0x9003]) || str(sub[0x9004]) || str(top[0x0132]));
+    if (m && +m[1] >= 1990 && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31) date = m[1] + '-' + m[2] + '-' + m[3];
+  } catch (e) { /* no date */ }
+  let gps = null;
+  try {
+    const gp = top[0x8825];
+    if (gp) {
+      const g = ifd(u32(gp.at));
+      const rat = (e) => { const p = t + u32(e.at); let r = 0; for (let i = 0; i < 3; i++) r += (u32(p + i * 8) / (u32(p + i * 8 + 4) || 1)) / Math.pow(60, i); return r; };
+      const ch = (e) => String.fromCharCode(v.getUint8(e.at));
+      if (g[2] && g[4] && g[1] && g[3]) {
+        let lat = rat(g[2]), lng = rat(g[4]);
+        if (ch(g[1]) === 'S') lat = -lat; if (ch(g[3]) === 'W') lng = -lng;
+        if (isFinite(lat) && isFinite(lng) && (lat || lng)) gps = { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6 };
+      }
+    }
+  } catch (e) { /* no gps */ }
+  return { gps, date };
+}
+/* nearest public spot within 600 m of a photo location (same rule the server uses) */
+function spotAt(g) {
+  if (!g) return null; let best = null, bd = 0.6;
+  for (const sp of S.spots || []) { if (!sp.active || sp.lat == null) continue; const d = distKm(g.lat, g.lng, sp.lat, sp.lng); if (d < bd) { bd = d; best = sp; } }
+  return best;
 }
 
 /* ---------- photo resize (strips location data by re-drawing) ---------- */
@@ -1265,11 +1298,12 @@ const A = {
     S.sheet = { k: 'inbox' };
     if (S.inboxNew.length) api('POST', '/api/inbox/read').then(() => load()).catch(() => {});
   },
+  reviewspots() { S.sheet = null; S.tab = 'admin'; S.adminTab = 'newspots'; loadAdmin(); },
   delinbox(el) { api('DELETE', '/api/inbox/' + el.dataset.id).then(() => load()).catch(fail); },
   closesheet() { closeSheet(); }, scrim(el, e) { if (e.target !== el) return false; closeSheet(); },
   pwtoggle(el) { $$('#r-pw,#r-pw2').forEach((i) => { i.type = i.type === 'password' ? 'text' : 'password'; }); return false; },
   newpost() { if (!needLogin()) return false; S.sheet = { k: 'post' }; },
-  newcatch() { if (!needLogin()) return false; S.photo = null; S.gps = null; S.sheet = { k: 'catch' }; },
+  newcatch() { if (!needLogin()) return false; S.photo = null; S.gps = null; S.shotDate = ''; S.sheet = { k: 'catch' }; },
   newgroup() { if (!needLogin()) return false; S.sheet = { k: 'group' }; },
   join(el) { if (!needLogin()) return false; S.sheet = { k: 'join', p: el.dataset.p }; },
   logout() { S.menu = false; api('POST', '/api/logout').then(() => { closeSheet(); S.admin = null; if (S.tab === 'admin') S.tab = 'tide'; return load(); }).catch(fail); return false; },
@@ -1326,7 +1360,18 @@ document.addEventListener('change', (e) => {
     cropSquare(f, 256).then((url) => { if (!url) { toast(T('err_invalid_photo'), 'bad'); return; } return api('POST', '/api/me/avatar', { photo: url }).then(() => load()); }).catch(fail);
   } else if (id === 'c-file') {
     const f = t.files && t.files[0]; S.photo = null; const pv = $('#c-prev'); if (pv) pv.hidden = true;
-    if (f) { S.gps = null; readGps(f).then((g) => { S.gps = g; const gn = $('#c-gps'); if (gn) gn.hidden = !g; }); }
+    if (f) {
+      S.gps = null; S.shotDate = '';
+      readGps(f).then((x) => {
+        S.gps = x.gps; S.shotDate = x.date;
+        const gn = $('#c-gps'), dn = $('#c-datenote'), dt = $('#c-date'), lc = $('#c-loc');
+        if (x.date && dt) { dt.value = x.date > todayStr() ? todayStr() : x.date; }
+        if (dn) dn.hidden = !x.date;
+        const sp = spotAt(x.gps);
+        if (sp && lc && [...lc.options].some((o) => o.value === sp.id)) { lc.value = sp.id; customWrap('c-customwrap', 'c-custom')({ target: lc }); }
+        if (gn) { gn.hidden = !x.gps; gn.textContent = '📍 ' + (x.gps ? (sp ? T('gpsAtSpot')(sp[S.lang]) : T('gpsNote')) : ''); }
+      });
+    }
     if (f) resizeImage(f).then((url) => { S.photo = url; if (url && pv) { pv.src = url; pv.hidden = false; } else if (!url) toast(T('err_invalid_photo'), 'bad'); });
   } else if (t.name === 'p-tr') { const w = $('#p-seatwrap'); if (w) w.hidden = t.value !== 'car'; }
   else if (t.classList.contains('fbstatus')) { api('PATCH', '/api/admin/feedback/' + t.dataset.id, { status: t.value }).then(() => loadAdmin()).catch(fail); }
@@ -1413,6 +1458,7 @@ const FORMS = {
     if (v === '__new') { const n = val('c-custom').trim(); if (!n) { $('#c-custom').focus(); return; } loc = { k: 'custom', v: n }; const cs = customSpots(); if (cs.indexOf(n) < 0) { cs.push(n); LS.set('custom', cs.slice(-20)); } }
     else if (v.indexOf('a:') === 0) loc = { k: 'area', v: v.slice(2) }; else if (v.indexOf('c:') === 0) loc = { k: 'custom', v: v.slice(2) }; else loc = { k: 'spot', v };
     const size = parseInt(val('c-size'), 10);
+    if (S.photo && S.gps && !spotAt(S.gps) && !confirm(T('exactCaution'))) return;
     api('POST', '/api/catches', { photo: S.photo || '', gps: S.photo && S.gps ? S.gps : undefined, fish: val('c-fish'), size: isNaN(size) ? 0 : size, date: val('c-date'), loc, cap: val('c-cap').trim(), tackle: { rod: val('c-rod').trim(), reel: val('c-reel').trim(), line: val('c-line').trim(), lure: val('c-lure').trim(), pub: $('#c-pub').checked } })
       .then(() => { closeSheet(); S.tab = 'catches'; return load().then(() => render()); }).catch(fail);
   },
