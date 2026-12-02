@@ -1,7 +1,7 @@
 /* Castomo browser app. Part 1: state, helpers, data loading, feed ranking, header, tide, board and catches views. */
 (function () {
 'use strict';
-const D = window.CAST, TD = window.TIDE, I = window.I18N;
+const D = window.CAST, TD = window.TIDE, I = window.I18N, CW = 44;
 const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 const LS = {
@@ -19,6 +19,7 @@ const S = {
   lang: LS.get('lang', (navigator.language || '').slice(0, 2) === 'ja' ? 'ja' : 'en'),
   theme: LS.get('theme', 'auto'),
   tab: LS.get('tab', 'tide'),
+  menu: false,
   homeSpot: LS.get('spot', 'nagoya'),
   day: 0, water: 'all',
   filter: 'all', scope: 'all', sort: 'foryou', sf: 'all',
@@ -70,10 +71,6 @@ const profLink = (u) => (u.id ? `<button class="linkbtn" data-act="profile" data
 function dateStr(d, long) {
   const o = long ? { weekday: 'short', month: 'short', day: 'numeric' } : { weekday: 'short', month: 'numeric', day: 'numeric' };
   try { return new Intl.DateTimeFormat(S.lang === 'ja' ? 'ja-JP' : 'en-GB', o).format(d); } catch (_) { return d.toDateString(); }
-}
-function dateTab(d) {
-  const o = { month: 'numeric', day: 'numeric' }, w = { weekday: 'short' }, loc = S.lang === 'ja' ? 'ja-JP' : 'en-GB';
-  try { return esc(new Intl.DateTimeFormat(loc, o).format(d)) + '<i>' + esc(new Intl.DateTimeFormat(loc, w).format(d)) + '</i>'; } catch (_) { return esc(d.toDateString()); }
 }
 function timeStr(iso) {
   const d = new Date(iso); if (isNaN(d)) return '';
@@ -223,29 +220,47 @@ function styleOpts(sel, anyLabel) {
 }
 
 /* ---------- header and tabs ---------- */
+const ICONS = {
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  bell: '<path d="M6 9a6 6 0 1 1 12 0c0 5 2 6 2 6H4s2-1 2-6zM10 19a2 2 0 0 0 4 0"/>',
+  tide: '<path d="M2 8c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2M2 13c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2M2 18c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2"/>',
+  map: '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/>',
+  board: '<path d="M9 3h6v3H9zM7 5H5.5v16h13V5H17M9 11h6M9 15h6"/>',
+  catches: '<path d="M3 12c3-5 8-6 12-4l4-3v14l-4-3c-4 2-9 1-12-4z"/><circle cx="8.5" cy="11.5" r=".6"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>'
+};
+const icon = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
+const NAV = ['tide', 'map', 'board', 'catches'];
+function adminBadge() { return S.admin ? S.admin.counts.feedbackNew + (S.admin.counts.reportsOpen || 0) + (S.admin.counts.candidatesReady || 0) : 0; }
+function menuBadge() { return unreadTotal() + (isAdmin() ? adminBadge() + friends().incoming.length : 0); }
 function header() {
-  const m = me();
-  const seg = (act, cur, items) => items.map(([v, label]) => `<button data-act="${act}" data-v="${v}" aria-pressed="${cur === v}">${esc(label)}</button>`).join('');
-  return `<header class="bar"><div class="brand"><img src="/logo.png" alt="" width="40" height="40"><div><b>${esc(T('brand'))}</b><small>${esc(T('sub'))}</small></div></div>
+  const m = me(), mb = menuBadge(), ur = unreadCount(), fr = m ? friends().incoming.length : 0;
+  return `<header class="bar"><button class="iconbtn" data-act="menu" aria-label="${esc(T('menuLbl'))}" aria-expanded="${!!S.menu}">${icon('menu')}${mb ? '<span class="pip" aria-hidden="true"></span>' : ''}</button>
+  <div class="brand"><img src="/logo.png" alt="" width="34" height="34"><b>${esc(T('brand'))}</b></div><span class="grow"></span>
   <div class="bar-r">
-    ${m ? `<button class="btn sm" data-act="inbox">${esc(T('inboxBtn'))}${unreadCount() ? `<span class="dot" aria-label="${esc(T('unreadLbl'))}">${unreadCount()}</span>` : ''}</button>` : ''}
-    <button class="btn sm" data-act="feedback">${esc(T('feedbackBtn'))}</button>
-    ${m ? '' : `<div class="seg" role="group" aria-label="${esc(T('themeLbl'))}">${seg('theme', S.theme, [['auto', T('theme_auto')], ['light', T('theme_light')], ['dark', T('theme_dark')]])}</div>`}
-    <div class="seg" role="group" aria-label="Language">${seg('lang', S.lang, [['en', 'EN'], ['ja', '日本語']])}</div>
-    ${m ? `<button class="btn" data-act="myprofile" aria-label="${esc(T('myProfile'))}">${av(m)}<span>${esc(m.nick)}</span>${m.admin ? `<span class="pill">${esc(T('adminTag'))}</span>` : ''}</button>`
-      : `<button class="btn primary" data-act="login">${esc(T('logIn'))}</button><button class="btn" data-act="register">${esc(T('signUp'))}</button>`}
+    <button class="btn sm langbtn" data-act="lang" data-v="${S.lang === 'en' ? 'ja' : 'en'}" aria-label="Language">${S.lang === 'en' ? '日本語' : 'EN'}</button>
+    ${m ? `<button class="iconbtn" data-act="inbox" aria-label="${esc(T('inboxBtn'))}">${icon('bell')}${ur ? `<span class="dot corner" aria-label="${esc(T('unreadLbl'))}">${ur}</span>` : ''}</button>
+      <button class="iconbtn avbtn" data-act="myprofile" aria-label="${esc(T('myProfile'))}">${av(m)}${fr ? '<span class="pip" aria-hidden="true"></span>' : ''}</button>`
+      : `<button class="btn sm primary" data-act="login">${esc(T('logIn'))}</button><button class="btn sm" data-act="register">${esc(T('signUp'))}</button>`}
   </div></header>`;
 }
-function tabs() {
-  const list = ['tide', 'map', 'board', 'catches', 'groups', 'chat', 'anglers'].concat(isAdmin() ? ['admin'] : []);
-  const badge = (k) => {
-    let n = 0;
-    if (k === 'chat') n = unreadTotal();
-    if (k === 'anglers') n = friends().incoming.length;
-    if (k === 'admin' && S.admin) n = S.admin.counts.feedbackNew + (S.admin.counts.reportsOpen || 0) + (S.admin.counts.candidatesReady || 0);
-    return n ? `<span class="dot" aria-label="${n}">${n > 99 ? '99+' : n}</span>` : '';
-  };
-  return `<nav class="tabs" aria-label="Sections">${list.map((k) => `<button data-act="tab" data-v="${k}"${S.tab === k ? ' aria-current="page"' : ''}>${esc(T(k))}${badge(k)}</button>`).join('')}</nav>`;
+function bottomNav() {
+  return `<nav class="bottomnav" aria-label="Sections">${NAV.map((k) => `<button data-act="tab" data-v="${k}"${S.tab === k ? ' aria-current="page"' : ''}>${icon(k)}<span>${esc(T(k))}</span></button>`).join('')}</nav>`;
+}
+function drawer() {
+  if (!S.menu) return '';
+  const m = me();
+  const seg = (act, cur, items) => items.map(([v, label]) => `<button data-act="${act}" data-v="${v}" aria-pressed="${cur === v}">${esc(label)}</button>`).join('');
+  const item = (k, n) => `<button class="mitem" data-act="tab" data-v="${k}"${S.tab === k ? ' aria-current="page"' : ''}>${esc(T(k))}${n ? `<span class="dot">${n > 99 ? '99+' : n}</span>` : ''}</button>`;
+  return `<div class="drawer-back" data-act="menuclose"></div><aside class="drawer" role="dialog" aria-label="${esc(T('menuLbl'))}">
+    <div class="drawer-top"><div class="brand"><img src="/logo.png" alt="" width="34" height="34"><b>${esc(T('brand'))}</b></div><button class="iconbtn" data-act="menuclose" aria-label="${esc(T('closeLbl'))}">${icon('close')}</button></div>
+    <nav class="mlist">${item('groups', 0)}${item('chat', unreadTotal())}${isAdmin() ? item('anglers', friends().incoming.length) + item('admin', adminBadge()) : ''}</nav>
+    <div class="mset">
+      <div class="seg" role="group" aria-label="Language">${seg('lang', S.lang, [['en', 'EN'], ['ja', '日本語']])}</div>
+      ${m ? '' : `<div class="seg" role="group" aria-label="${esc(T('themeLbl'))}">${seg('theme', S.theme, [['auto', T('theme_auto')], ['light', T('theme_light')], ['dark', T('theme_dark')]])}</div>`}
+    </div>
+    <div class="mset"><button class="mitem" data-act="feedback">${esc(T('feedbackBtn'))}</button>${m ? `<button class="mitem" data-act="logout">${esc(T('logOut'))}</button>` : ''}</div>
+  </aside>`;
 }
 
 /* ---------- tide view ---------- */
@@ -322,11 +337,7 @@ function tideView() {
   const dd = dayDD(S.day);
   const weatherOnly = fresh || (mode === 'live' && !dd.tideOk);
   const isToday = S.day === 0, nowMin = (Date.now() - dd.ms0) / 6e4, curH = Math.floor(nowMin / 60);
-  /* The chart always fits the screen: column width comes from the space available, nothing scrolls sideways. */
-  const vw = document.documentElement.clientWidth || window.innerWidth, vh = window.innerHeight || 800, narrow = vw < 600;
-  const keyW = narrow ? 46 : 64, CW = Math.max(9, (Math.min(vw, 1080 + 32) - 32 - keyW - 2) / 24), W = 24 * CW;
-  const Hh = Math.round(Math.max(150, Math.min(narrow ? 200 : 240, vh - (narrow ? 500 : 470)))), top = 30, bot = 14;
-  const stepN = CW >= 34 ? 1 : CW >= 22 ? 2 : 3;
+  const W = 24 * CW, Hh = 240, top = 30, bot = 14;
   const wsel = (v, k) => `<button data-act="water" data-v="${v}" aria-pressed="${S.water === v}">${esc(T(k))}</button>`;
   const active = S.spots.filter((s) => s.active).length;
   const head = `<div class="tide-head"><div class="stackv"><label>${esc(T('homespot'))}<select id="spot">${spotOpts(sp.id, { water: S.water })}</select></label>
@@ -342,13 +353,13 @@ function tideView() {
     const maxH = Math.max.apply(null, dd.curve.map((p) => p[1]));
     const ymax = Math.max(100, Math.ceil((maxH + 25) / 50) * 50), step = ymax > 300 ? 100 : 50;
     const X = (m) => m / 60 * CW, Y = (h) => Hh - bot - (Math.max(0, h) / ymax) * (Hh - top - bot);
-    svg = `<svg width="${W.toFixed(1)}" height="${Hh}" style="max-width:100%" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="${esc(T('tideLbl'))}">`;
+    svg = `<svg width="${W}" height="${Hh}" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="${esc(T('tideLbl'))}">`;
     svg += `<rect class="c-night" x="0" y="0" width="${X(dd.sr)}" height="${Hh}"/><rect class="c-night" x="${X(dd.ss)}" y="0" width="${W - X(dd.ss)}" height="${Hh}"/>`;
     for (let i = 1; i < 24; i++) svg += `<line class="c-hr" x1="${i * CW}" x2="${i * CW}" y1="0" y2="${Hh}"/>`;
     for (let v = 0; v <= ymax; v += step) svg += `<line class="c-grid" x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}"/><text class="c-lbl" x="4" y="${Y(v) - 3}">${v} cm</text>`;
     const line = dd.curve.map((p, k) => (k ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join(' ');
     svg += `<path class="c-area" d="${line} L${W} ${Hh - bot} L0 ${Hh - bot} Z"/><path class="c-line" d="${line}"/>`;
-    svg += `<text class="c-lbl" x="${X(dd.sr) + 4}" y="12">${narrow ? '↑' : esc(T('sunrise'))} ${fmt(dd.sr)}</text><text class="c-lbl" text-anchor="end" x="${X(dd.ss) - 4}" y="12">${narrow ? '↓' : esc(T('sunset'))} ${fmt(dd.ss)}</text>`;
+    svg += `<text class="c-lbl" x="${X(dd.sr) + 4}" y="12">${esc(T('sunrise'))} ${fmt(dd.sr)}</text><text class="c-lbl" text-anchor="end" x="${X(dd.ss) - 4}" y="12">${esc(T('sunset'))} ${fmt(dd.ss)}</text>`;
     dd.ext.forEach((e) => {
       const x = X(e.m), y = Y(e.h), ty = e.hi ? y - 12 : y + 22, anchor = x < 40 ? 'start' : x > W - 40 ? 'end' : 'middle';
       svg += `<circle class="c-dot" cx="${x}" cy="${y}" r="5"/><text class="c-ext" text-anchor="${anchor}" x="${x}" y="${ty}">${fmt(e.m)} · ${Math.round(e.h)}</text>`;
@@ -356,17 +367,15 @@ function tideView() {
     if (isToday && nowMin >= 0 && nowMin < 1440) { const nx = X(nowMin); svg += `<line class="c-now" x1="${nx}" x2="${nx}" y1="0" y2="${Hh - bot}"/><circle class="c-nowdot" cx="${nx}" cy="${Y(dd.H(nowMin))}" r="5"/>`; }
     svg += '</svg>';
   }
-  /* One cell per stepN hours (not per hour), so labels fit inside their own cell and never cross the grid lines. */
   const cells = [[], [], [], []];
   dd.wx.forEach((w, h) => {
-    if (h % stepN !== 0) return;
-    const cur = isToday && curH >= h && curH < h + stepN ? ' cur' : '', strong = w.w != null && w.w >= 8 ? ' strong' : '';
+    const cur = isToday && h === curH ? ' cur' : '', strong = w.w != null && w.w >= 8 ? ' strong' : '';
     cells[0].push(`<div class="hh${cur}">${pad(h)}</div>`);
     cells[1].push(`<div class="${cur.trim()}">${w.g}</div>`);
     cells[2].push(`<div class="num${cur}">${num0(w.t, (v) => Math.round(v) + '°')}</div>`);
     cells[3].push(`<div class="num${cur}${strong}"${w.d != null ? ` title="${Math.round(w.d)}°"` : ''}>${w.w == null ? '–' : windArrow(w.d) + Math.round(w.w)}</div>`);
   });
-  const hrs = cells.map((c) => `<div class="hrs${stepN > 1 ? ' thin' : ''}" style="grid-template-columns:repeat(${24 / stepN},minmax(0,1fr))">${c.join('')}</div>`).join('');
+  const hrs = cells.map((c) => `<div class="hrs">${c.join('')}</div>`).join('');
   const ws = dd.wx.filter((w) => w.w != null).map((w) => w.w), maxW = ws.length ? Math.max.apply(null, ws) : null;
   const wn = dd.wx[Math.min(23, Math.max(0, curH))];
   let stats = '';
@@ -392,7 +401,7 @@ function tideView() {
       const ts = d2.wx.filter((w) => w.t != null).map((w) => w.t);
       l2 = d2.wx[12].g; l3 = ts.length ? Math.round(Math.max.apply(null, ts)) + '° / ' + Math.round(Math.min.apply(null, ts)) + '°' : '–';
     } else { const hs = d2.ext.filter((e) => e.hi); l2 = T('tn')[d2.tn]; l3 = (hs.length ? Math.round(Math.max.apply(null, hs.map((e) => e.h))) : '-') + ' cm'; }
-    week += `<button data-act="day" data-v="${i}" aria-pressed="${i === S.day}"><b>${i === 0 ? esc(T('today')) : dateTab(d2.start)}</b><span>${esc(l2)}</span><span class="num">${esc(l3)}</span></button>`;
+    week += `<button data-act="day" data-v="${i}" aria-pressed="${i === S.day}"><b>${esc(i === 0 ? T('today') : dateStr(d2.start))}</b><span>${esc(l2)}</span><span class="num">${esc(l3)}</span></button>`;
   }
   let note;
   if (mode === 'sample') note = `<span class="err">${esc(T('fcSample'))}</span>`;
@@ -404,8 +413,8 @@ function tideView() {
   if (mode === 'live' && !live.weather) note += ` <span class="err">${esc(T('fcNoWx'))}</span>`;
   const top1 = weatherOnly ? `<p class="muted small" style="margin-bottom:10px">${esc(fresh ? T('noTide') : mode === 'live' ? T('fcNoTide') : '')}</p>` : '';
   return `<section>${head}<div class="stats">${stats}</div>${top1}
-   <div class="panel chartpanel" style="grid-template-columns:${keyW}px minmax(0,1fr)"><div class="keys">${weatherOnly ? '' : `<div class="k0" style="height:${Hh}px">cm</div>`}<div>${esc(T('hour'))}</div><div>${esc(T('wx'))}</div><div>${esc(T('temp'))}</div><div>${esc(T('wind'))} m/s</div></div>
-   <div class="scroller" id="scroller" aria-label="${esc(T(weatherOnly ? 'wx' : 'tideLbl'))}"><div class="chartcol" style="width:${W.toFixed(1)}px;max-width:100%">${svg}${hrs}</div></div></div>
+   <div class="panel chartpanel"><div class="keys">${weatherOnly ? '' : '<div class="k0">cm</div>'}<div>${esc(T('hour'))}</div><div>${esc(T('wx'))}</div><div>${esc(T('temp'))}</div><div>${esc(T('wind'))} m/s</div></div>
+   <div class="scroller" id="scroller" tabindex="0" aria-label="${esc(T(weatherOnly ? 'wx' : 'tideLbl'))}"><div class="chartcol">${svg}${hrs}</div></div></div>
    <div class="week">${week}</div><p class="sample">${note}</p></section>`;
 }
 
@@ -793,6 +802,7 @@ function profileView() {
       ${x.note ? `<div class="small muted">${esc(x.note)}</div>` : ''}</div></article>`;
   }).join('') || `<div class="panel empty">${esc(T('histEmpty'))}</div>`);
   return `<section class="mypage">
+   ${friendReqBox()}
    <div class="panel myhead"><div class="row" style="flex-wrap:nowrap;gap:16px">${av(m, 'xl')}<div style="min-width:0"><h2>${esc(m.nick)}${m.admin ? ` <span class="pill">${esc(T('adminTag'))}</span>` : ''}</h2>
      <div class="muted small">${m.name ? esc(m.name) + ' · ' : ''}${esc(sName(m.spot))}</div>${m.bio ? `<p class="small" style="margin:6px 0 0">${esc(m.bio)}</p>` : ''}</div></div>
     <div class="row" style="gap:8px"><label class="btn sm primary" for="av-file" tabindex="0">${esc(T('changePic'))}</label><input type="file" id="av-file" accept="image/*" hidden>${m.avatar ? `<button class="btn sm" data-act="delavatar">${esc(T('removePic'))}</button>` : ''}<button class="btn sm" data-act="account">${esc(T('editProfile'))}</button></div></div>
@@ -817,9 +827,12 @@ function cropSquare(file, size) {
     fr.onerror = () => res(null); fr.readAsDataURL(file);
   });
 }
-function anglersView() {
+function friendReqBox() {
   const inc = friends().incoming;
-  const req = me() && inc.length ? `<div class="panel reqbox"><b>${esc(T('friendReqs'))} (${inc.length})</b>${inc.map((id) => { const u = userOf(id); return `<div class="row" style="justify-content:space-between">${`<span class="row" style="gap:8px">${av(u)}${profLink(u)}</span>`}<span class="row" style="gap:6px"><button class="btn sm primary" data-act="friendaccept" data-u="${esc(id)}">${esc(T('accept'))}</button><button class="btn sm" data-act="friendremove" data-u="${esc(id)}">${esc(T('decline'))}</button></span></div>`; }).join('')}</div>` : '';
+  return me() && inc.length ? `<div class="panel reqbox"><b>${esc(T('friendReqs'))} (${inc.length})</b>${inc.map((id) => { const u = userOf(id); return `<div class="row" style="justify-content:space-between">${`<span class="row" style="gap:8px">${av(u)}${profLink(u)}</span>`}<span class="row" style="gap:6px"><button class="btn sm primary" data-act="friendaccept" data-u="${esc(id)}">${esc(T('accept'))}</button><button class="btn sm" data-act="friendremove" data-u="${esc(id)}">${esc(T('decline'))}</button></span></div>`; }).join('')}</div>` : '';
+}
+function anglersView() {
+  const req = friendReqBox();
   return `<section>${req}<div class="filters"><input type="text" id="q" value="${esc(S.q)}" placeholder="${esc(T('searchPh'))}" aria-label="${esc(T('searchPh'))}" autocomplete="off">
    <select id="fs" aria-label="${esc(T('styleLbl'))}">${styleOpts(S.fs, T('anyStyle'))}</select><select id="ft" aria-label="${esc(T('primary'))}">${fishOpts(S.ft, false, T('anyTarget'))}</select></div>
    <div style="margin-top:10px">${scopeChips('ascope', S.aScope)}</div><div id="results" style="margin-top:12px">${anglerList()}</div></section>`;
@@ -889,7 +902,7 @@ function adminView() {
      <div class="panel pad"><b>${esc(T('adm_what'))}</b><p class="muted">${esc(T('adm_whatBody'))}</p><div class="row"><button class="btn primary" data-act="admintab" data-v="spots">${esc(T('adm_spots'))}</button><button class="btn" data-act="admintab" data-v="feedback">${esc(T('adm_feedback'))}</button></div></div>`;
   } else if (S.adminTab === 'spots') {
     const pref = `<option value="all">${esc(T('allPrefs'))}</option>` + D.PREFS.map((p) => `<option value="${p.id}"${S.spotPref === p.id ? ' selected' : ''}>${esc(p[S.lang])}</option>`).join('');
-    body = `<div class="boardbar"><div class="filters"><input type="text" id="aspq" value="${esc(S.spotQ)}" placeholder="${esc(T('searchSpots'))}" aria-label="${esc(T('searchSpots'))}" autocomplete="off"><select id="aspp" aria-label="${esc(T('prefLbl'))}">${pref}</select><span></span></div><span class="row" style="gap:8px">${me() && me().owner ? `${S.imp && S.imp.state === 'running' ? `<span class="small muted" role="status">${esc(T('importProgress')(S.imp.done, S.imp.total, S.imp.added))}</span>` : ''}<button class="btn" data-act="importosm"${S.imp && S.imp.state === 'running' ? ' disabled' : ''}>${esc(T('importOsm'))}</button>` : ''}<button class="btn primary" data-act="addspot">+ ${esc(T('addSpot'))}</button></span></div><p class="muted small" style="margin-bottom:10px">${esc(T('spotsNote'))} ${esc(T('importNote'))}</p><div id="aspots">${spotTable()}</div>`;
+    body = `<div class="boardbar"><div class="filters"><input type="text" id="aspq" value="${esc(S.spotQ)}" placeholder="${esc(T('searchSpots'))}" aria-label="${esc(T('searchSpots'))}" autocomplete="off"><select id="aspp" aria-label="${esc(T('prefLbl'))}">${pref}</select><span></span></div><span class="row" style="gap:8px">${me() && me().owner ? `${S.imp && S.imp.state === 'running' ? `<span class="small muted" role="status">${esc(T('importProgress')(S.imp.done, S.imp.total, S.imp.added, S.imp.current))}</span>` : ''}<button class="btn" data-act="importosm"${S.imp && S.imp.state === 'running' ? ' disabled' : ''}>${esc(T('importOsm'))}</button>` : ''}<button class="btn primary" data-act="addspot">+ ${esc(T('addSpot'))}</button></span></div><p class="muted small" style="margin-bottom:10px">${esc(T('spotsNote'))} ${esc(T('importNote'))}</p><div id="aspots">${spotTable()}</div>`;
   } else if (S.adminTab === 'reports') body = reportsList();
   else if (S.adminTab === 'newspots') body = candidatesList();
   else if (S.adminTab === 'feedback') body = feedbackList();
@@ -1123,13 +1136,17 @@ function mainView() {
   return tideView();
 }
 function render() {
+  if (S.sheet) S.menu = false;
+  if (S.data && ((S.tab === 'anglers' || S.tab === 'admin') && !isAdmin())) S.tab = 'tide';
   const keep = captureInputs();
   const prevMsgs = $('#msgs'), atBottom = !prevMsgs || prevMsgs.scrollHeight - prevMsgs.scrollTop - prevMsgs.clientHeight < 80;
   document.documentElement.lang = S.lang; document.title = T('brand'); applyTheme();
-  $('#app').innerHTML = header() + tabs() + `<main>${mainView()}</main><footer>${esc(T('footer'))} · <button class="linkbtn" data-act="feedback">${esc(T('feedbackBtn'))}</button></footer>` + (S.data ? sheetHtml() : '');
+  $('#app').innerHTML = header() + `<main>${mainView()}</main><footer>${esc(T('footer'))} · <button class="linkbtn" data-act="feedback">${esc(T('feedbackBtn'))}</button></footer>` + bottomNav() + drawer() + (S.data ? sheetHtml() : '');
   restoreInputs(keep);
   if (S.tab === 'map') mountMap();
   S.rendered = true; S.dirty = false;
+  const sc = $('#scroller');
+  if (sc) { const nowM = S.day === 0 ? new Date().getHours() * 60 + new Date().getMinutes() : 360; sc.scrollLeft = Math.max(0, nowM / 60 * CW - sc.clientWidth / 2); }
   const m = $('#msgs'); if (m && atBottom) m.scrollTop = m.scrollHeight;
   if (S.focusId) { const f = document.getElementById(S.focusId); if (f) f.focus(); S.focusId = null; }
   else if (S.sheet && !keep.focus && ['auth', 'account', 'feedback', 'spot'].indexOf(S.sheet.k) > -1) { const f = $('.sheet input:not([type=hidden]),.sheet textarea'); if (f) f.focus(); }
@@ -1195,7 +1212,9 @@ const find = (list, id) => (list || []).find((x) => x.id === id);
 const A = {
   lang(el) { S.lang = el.dataset.v; LS.set('lang', S.lang); },
   theme(el) { S.theme = el.dataset.v; LS.set('theme', S.theme); },
-  tab(el) { S.tab = el.dataset.v; LS.set('tab', S.tab); S.group = null; if (S.tab === 'admin') { loadAdmin(); } },
+  menu() { S.menu = !S.menu; },
+  menuclose() { S.menu = false; },
+  tab(el) { S.menu = false; S.tab = el.dataset.v; LS.set('tab', S.tab); S.group = null; if (S.tab === 'admin') { loadAdmin(); } },
   day(el) { S.day = +el.dataset.v; }, dayprev() { S.day = Math.max(0, S.day - 1); }, daynext() { S.day = Math.min(6, S.day + 1); },
   water(el) { S.water = el.dataset.v; },
   filter(el) { S.filter = el.dataset.v; }, scope(el) { S.scope = el.dataset.v; }, cscope(el) { S.cScope = el.dataset.v; }, ascope(el) { S.aScope = el.dataset.v; },
@@ -1253,7 +1272,7 @@ const A = {
   newcatch() { if (!needLogin()) return false; S.photo = null; S.gps = null; S.sheet = { k: 'catch' }; },
   newgroup() { if (!needLogin()) return false; S.sheet = { k: 'group' }; },
   join(el) { if (!needLogin()) return false; S.sheet = { k: 'join', p: el.dataset.p }; },
-  logout() { api('POST', '/api/logout').then(() => { closeSheet(); S.admin = null; if (S.tab === 'admin') S.tab = 'tide'; return load(); }).catch(fail); return false; },
+  logout() { S.menu = false; api('POST', '/api/logout').then(() => { closeSheet(); S.admin = null; if (S.tab === 'admin') S.tab = 'tide'; return load(); }).catch(fail); return false; },
   cancelreq(el) { act(api('DELETE', '/api/posts/' + el.dataset.p + '/join')); return false; },
   accept(el) { act(api('POST', '/api/posts/' + el.dataset.p + '/accept', { uid: el.dataset.u })); return false; },
   decline(el) { act(api('POST', '/api/posts/' + el.dataset.p + '/decline', { uid: el.dataset.u })); return false; },
@@ -1426,6 +1445,7 @@ document.addEventListener('submit', (e) => {
   const fn = FORMS[f.dataset.form]; if (fn) fn(f);
 });
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && S.menu && !S.sheet) { S.menu = false; render(); return; }
   if (e.key === 'Escape' && S.sheet) { closeSheet(); render(); return; }
   const tag = (document.activeElement && document.activeElement.tagName) || '';
   if (S.tab === 'tide' && !S.sheet && tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA') {
@@ -1435,16 +1455,6 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.loaded) { load(true); markRead(); } });
 setInterval(() => { if (!document.hidden && S.loaded) load(true); }, 30000);
-
-/* Re-fit the tide chart when the window is resized or the phone is rotated. */
-let fitTimer = null, fitSize = '';
-window.addEventListener('resize', () => {
-  clearTimeout(fitTimer);
-  fitTimer = setTimeout(() => {
-    const size = (document.documentElement.clientWidth || 0) + 'x' + Math.round((window.innerHeight || 0) / 40);
-    if (size !== fitSize && S.tab === 'tide' && S.rendered && !S.sheet) { fitSize = size; render(); }
-  }, 150);
-});
 
 /* ---------- start ---------- */
 render();

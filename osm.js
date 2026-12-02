@@ -14,12 +14,15 @@ const REGIONS = [
   ['Shikoku', 32.7, 132.0, 34.4, 134.8], ['Kyushu', 30.9, 128.6, 34.8, 132.2], ['Okinawa', 24.0, 122.9, 28.5, 131.4]
 ];
 const ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
-const queryFor = (r) => '[out:json][timeout:90][bbox:' + r.slice(1).join(',') + '];(' +
+/* Each name search starts from a key that few objects have (leisure, tourism, man_made); a bare name regex over a whole region is far too slow for Overpass. */
+const NAME_RE = '海釣|釣り公園|釣公園|釣り場|釣場|釣り堀|釣堀|フィッシングパーク|フィッシングピア|マリンパーク|海づり|Fishing (Park|Pier|Area|Spot)|Marine Park';
+const queryFor = (r) => '[out:json][timeout:60][bbox:' + r.slice(1).join(',') + '];(' +
   'nwr["leisure"="fishing"];' +
   'nwr["sport"="fishing"];' +
   'nwr["man_made"="pier"]["fishing"="yes"];' +
-  'nwr["name"~"海釣|釣り公園|釣公園|釣り場|釣場|釣り堀|釣堀|フィッシングパーク|フィッシングピア|Fishing (Park|Pier|Area|Spot)"][!"shop"][!"office"];' +
-  'nwr["man_made"="pier"]["name"~"釣|Fishing"];' +
+  'nwr["leisure"]["name"~"' + NAME_RE + '"];' +
+  'nwr["tourism"]["name"~"' + NAME_RE + '"];' +
+  'nwr["man_made"]["name"~"' + NAME_RE + '"];' +
   ');out center tags;';
 const urlFor = (endpoint, region) => endpoint + '?data=' + encodeURIComponent(queryFor(region));
 

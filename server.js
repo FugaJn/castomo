@@ -17,7 +17,6 @@ const D = require('./public/spots.js');
 const { openDb, tx } = require('./db.js');
 const { createForecaster, km: kmBetween } = require('./marine.js');
 const osm = require('./osm.js');
-const { createSeo } = require('./seo.js');
 
 const PREF_IDS = new Set(D.PREFS.map((p) => p.id));
 const REGION_IDS = new Set(D.REGIONS.map((r) => r.id));
@@ -925,16 +924,16 @@ function createApp(opts = {}) {
 
   /* Owner-only: pull fishing spots from OpenStreetMap into the spot list (can take a minute). */
   /* The import runs in the background (it can take several minutes) and the page polls its status. */
-  const impJob = { state: 'idle', total: osm.REGIONS.length, done: 0, found: 0, added: 0, duplicates: 0, unnamed: 0, failed: [], lastError: '', startedAt: null, finishedAt: null };
+  const impJob = { state: 'idle', total: osm.REGIONS.length, done: 0, found: 0, added: 0, duplicates: 0, unnamed: 0, failed: [], lastError: '', current: '', startedAt: null, finishedAt: null };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   async function runImport(user) {
     const delay = opts.importDelayMs != null ? opts.importDelayMs : 2000;
     try {
       for (const region of osm.REGIONS) {
-        let json = null; const errs = [];
+        let json = null; const errs = []; impJob.current = region[0];
         for (const ep of osm.ENDPOINTS) {
-          const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 110000);
-          try { json = JSON.parse(await fetchText(osm.urlFor(ep, region), ctrl.signal)); if (!json || !Array.isArray(json.elements)) throw new Error('unexpected response'); break; }
+          const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 80000);
+          try { json = JSON.parse(await fetchText(osm.urlFor(ep, region), ctrl.signal)); if (!json || !Array.isArray(json.elements)) throw new Error('unexpected response'); if (/runtime error|timed out|out of memory/i.test(json.remark || '')) throw new Error('server busy: ' + String(json.remark).slice(0, 60)); break; }
           catch (e) { json = null; const why = new URL(ep).host.replace(/^overpass[.-]?/, '').replace(/\.[a-z]+$/, '') + ': ' + String(e.cause && e.cause.code || e.message).slice(0, 40); errs.push(why); console.warn('[osm] ' + region[0] + ' via ' + new URL(ep).host + ': ' + e.message + (e.cause && e.cause.code ? ' (' + e.cause.code + ')' : '')); }
           finally { clearTimeout(timer); }
         }
@@ -949,13 +948,13 @@ function createApp(opts = {}) {
       }
       audit(user, 'spots.import', 'osm', `found ${impJob.found}, added ${impJob.added}, failed regions: ${impJob.failed.join(',') || 'none'}`);
     } catch (e) { console.warn('[osm] import crashed: ' + e.message); impJob.failed.push('internal'); }
-    impJob.state = 'done'; impJob.finishedAt = nowISO();
+    impJob.state = 'done'; impJob.current = ''; impJob.finishedAt = nowISO();
   }
   route('POST', '/api/admin/import-osm', (c) => {
     const user = needAdmin(c);
     if (!isOwner(user)) throw new HttpError(403, 'forbidden');
     if (impJob.state === 'running') throw new HttpError(409, 'import_running');
-    Object.assign(impJob, { state: 'running', total: osm.REGIONS.length, done: 0, found: 0, added: 0, duplicates: 0, unnamed: 0, failed: [], lastError: '', startedAt: nowISO(), finishedAt: null });
+    Object.assign(impJob, { state: 'running', total: osm.REGIONS.length, done: 0, found: 0, added: 0, duplicates: 0, unnamed: 0, failed: [], lastError: '', current: '', startedAt: nowISO(), finishedAt: null });
     runImport(user);
     return { ...impJob };
   });
@@ -1034,8 +1033,6 @@ function createApp(opts = {}) {
     });
   }
 
-  const seo = createSeo({ q, siteUrl: opts.siteUrl || process.env.SITE_URL });
-
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://x');
@@ -1060,13 +1057,6 @@ function createApp(opts = {}) {
         const name = p.slice(9);
         if (!/^[0-9a-f]{24}\.jpg$/.test(name)) { res.writeHead(404, SECURITY); return res.end(); }
         return serveFile(req, res, path.join(uploadDir, name), 'public, max-age=31536000, immutable');
-      }
-      const page = seo.handle(p);
-      if (page) {
-        if (page.status === 404) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY }); return res.end('Not found'); }
-        const buf = Buffer.from(page.body, 'utf8');
-        res.writeHead(200, { 'Content-Type': page.type, 'Content-Length': buf.length, 'Cache-Control': page.cache, ...SECURITY });
-        return res.end(req.method === 'HEAD' ? undefined : buf);
       }
       const rel = p === '/' ? 'index.html' : p.replace(/^\/+/, '');
       const file = path.join(publicDir, rel);

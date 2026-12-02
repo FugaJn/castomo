@@ -16,7 +16,6 @@ Data lives in `DATA_DIR` (default `./data`): `castomo.db` (SQLite) and `uploads/
 | `PORT`, `HOST` | listen address (default 3000, 0.0.0.0) |
 | `DATA_DIR` | where the database and photos are stored |
 | `COOKIE_SECURE=1` | set when served over HTTPS (do this in production) |
-| `SITE_URL` | public address used in sitemap, canonical and hreflang links, e.g. `https://castomo.app` (defaults to that) |
 | `TRUST_PROXY=1` | set when behind nginx/Caddy/Cloudflare so rate limits see real IPs |
 | `ADMIN_SETUP_CODE` | optional secret (16+ chars) to claim the first owner from the browser |
 
@@ -104,3 +103,11 @@ Clicking your name in the header (or anywhere your own name appears) opens your 
 - **Your activity:** trips you host or joined and catches you posted, newest first, with filters. API: `GET /api/me/history`.
 
 The database adds an `avatar` column on start (schema v8).
+
+## Navigation (mobile-first)
+- Bottom bar: Tide / Map / Board / Catches. Top bar: ☰ menu, title, language toggle, bell (inbox), avatar (profile).
+- ☰ drawer: Groups, Chat, Anglers + Admin (admins only), language, Feedback, Log out.
+- Anglers is hidden from non-admins in the UI (the API is unchanged). Friend requests are accepted on a user's profile page.
+
+## OpenStreetMap import
+Runs as a background job, one region at a time, and shows the current area. If it fails, the error shows `[host: code]`; check server logs for `[osm]` lines.
