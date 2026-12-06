@@ -17,6 +17,8 @@ const D = require('./public/spots.js');
 const { openDb, tx } = require('./db.js');
 const { createForecaster, km: kmBetween } = require('./marine.js');
 const osm = require('./osm.js');
+const { stripJpeg } = require('./jpeg.js');
+const resetCode = require('./resetcode.js');
 
 const PREF_IDS = new Set(D.PREFS.map((p) => p.id));
 const REGION_IDS = new Set(D.REGIONS.map((r) => r.id));
@@ -88,6 +90,7 @@ function createApp(opts = {}) {
   const db = openDb(path.join(dataDir, 'castomo.db'));
   const cookieSecure = opts.cookieSecure ?? process.env.COOKIE_SECURE === '1';
   const trustProxy = opts.trustProxy ?? process.env.TRUST_PROXY === '1';
+  const trustHops = Math.max(1, Number(opts.trustHops ?? process.env.TRUST_PROXY_HOPS) || 1);
   const q = (sql) => db.prepare(sql);
   const spotOk = (id) => typeof id === 'string' && !!q('SELECT 1 FROM spots WHERE id=? AND active=1').get(id);
   const isAdmin = (u) => !!u && (u.role === 'admin' || u.role === 'owner');
@@ -179,7 +182,13 @@ function createApp(opts = {}) {
     return q('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?').get(sha(t), nowISO()) || null;
   }
   function clientIp(req) {
-    if (trustProxy) { const f = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(); if (f) return f; }
+    /* Behind N trusted proxies each one appends the address it saw, so the real client is the Nth entry from the END.
+       Entries further left are supplied by the client and can be forged. TRUST_PROXY_HOPS defaults to 1 (one proxy, e.g. Caddy or nginx). */
+    if (trustProxy) {
+      const list = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+      const f = list[list.length - trustHops];
+      if (f) return f;
+    }
     return req.socket.remoteAddress || '';
   }
 
@@ -191,6 +200,7 @@ function createApp(opts = {}) {
   const pair = (a, b) => (a < b ? [a, b] : [b, a]);
   const dmRoom = (a, b) => 'dm-' + pair(a, b).join('-');
   function addMessage(room, userId, text, sys) {
+    if (room.startsWith('dm-')) { const m = /^dm-([0-9a-f]+)-([0-9a-f]+)$/.exec(room); if (m) q('INSERT OR IGNORE INTO dm_rooms(room,user_a,user_b) VALUES(?,?,?)').run(room, m[1], m[2]); }
     const r = q('INSERT INTO messages(room,user_id,text,sys,created_at) VALUES(?,?,?,?,?)').run(room, userId, text || '', sys || '', nowISO());
     const id = Number(r.lastInsertRowid);
     if (!sys && userId) q('INSERT INTO reads(room,user_id,last_id) VALUES(?,?,?) ON CONFLICT(room,user_id) DO UPDATE SET last_id=MAX(last_id,excluded.last_id)').run(room, userId, id);
@@ -228,8 +238,7 @@ function createApp(opts = {}) {
   }
   function buildState(user) {
     const uid = user ? user.id : '';
-    const users = q('SELECT u.id,u.nick,u.name,u.avatar,u.spot,u.style,u.target,u.bio,u.langs,u.fish,(SELECT COUNT(*) FROM post_members pm WHERE pm.user_id=u.id) AS trips FROM users u ORDER BY u.created_at').all()
-      .map((u) => ({ id: u.id, nick: u.nick, name: u.name, avatar: u.avatar ? '/uploads/' + u.avatar : '', spot: u.spot, style: u.style, target: u.target, bio: u.bio, langs: json(u.langs, []), fish: json(u.fish, []), trips: u.trips }));
+    const shape = (u) => ({ id: u.id, nick: u.nick, name: u.name, avatar: u.avatar ? '/uploads/' + u.avatar : '', spot: u.spot, style: u.style, target: u.target, bio: u.bio, langs: json(u.langs, []), fish: json(u.fish, []), trips: u.trips });
     const me = user ? { id: user.id, nick: user.nick, name: user.name, avatar: user.avatar ? '/uploads/' + user.avatar : '', email: user.email, spot: user.spot, style: user.style, target: user.target, bio: user.bio, role: user.role, admin: isAdmin(user), owner: isOwner(user) } : null;
 
     const friends = { accepted: [], incoming: [], outgoing: [] };
@@ -254,7 +263,14 @@ function createApp(opts = {}) {
       return { id: p.id, host: p.host, date: p.date, time: p.time, spot: p.spot, custom: p.custom, meet: inside ? p.meet : '', fish: p.fish, transport: p.transport, seats: p.seats, seatsFree: p.seats_free, note: p.note, members: mem, requests: list };
     });
 
-    const crow = q('SELECT * FROM catches ORDER BY when_date DESC, created_at DESC LIMIT 150').all();
+    /* Logged-out visitors get the trip board and spots only: no catches, and for people just a nickname and picture. */
+    let users;
+    if (user) users = q('SELECT u.id,u.nick,u.name,u.avatar,u.spot,u.style,u.target,u.bio,u.langs,u.fish,COALESCE(t.n,0) AS trips FROM users u LEFT JOIN (SELECT user_id, COUNT(*) n FROM post_members GROUP BY user_id) t ON t.user_id=u.id ORDER BY u.created_at').all().map(shape);
+    else {
+      const ids = new Set(); for (const p of prow) { ids.add(p.host); for (const m of members[p.id] || []) ids.add(m); }
+      users = ids.size ? q(`SELECT id,nick,avatar FROM users WHERE id IN (${[...ids].map(() => '?').join(',')})`).all(...ids).map((u) => shape({ ...u, name: '', spot: '', style: '', target: 'any', bio: '', langs: '[]', fish: '[]', trips: 0 })) : [];
+    }
+    const crow = user ? q('SELECT * FROM catches ORDER BY when_date DESC, created_at DESC LIMIT 150').all() : [];
     const likes = {}, comments = {};
     if (crow.length) {
       const ph = crow.map(() => '?').join(',');
@@ -285,7 +301,7 @@ function createApp(opts = {}) {
       const keys = ['all', ...D.REGIONS.map((r) => 'region-' + r.id)];
       for (const p of prow) if (members[p.id] && members[p.id].includes(uid)) keys.push('post-' + p.id);
       for (const g of groups) keys.push('group-' + g.id);
-      for (const r of q("SELECT DISTINCT room FROM messages WHERE room LIKE 'dm-%' AND (room LIKE ? OR room LIKE ?)").all(`dm-${uid}-%`, `dm-%-${uid}`)) keys.push(r.room);
+      for (const r of q('SELECT room FROM dm_rooms WHERE user_a=? OR user_b=?').all(uid, uid)) keys.push(r.room);
       for (const internal of keys) {
         let clientKey = internal;
         if (internal.startsWith('dm-')) { const [, a, b] = internal.split('-'); clientKey = 'dm-' + (a === uid ? b : a); }
@@ -332,7 +348,9 @@ function createApp(opts = {}) {
   route('POST', '/api/login', async (c) => {
     const nick = str(c.body.nick, { max: 24, name: 'nick' });
     limit('login:' + c.ip, 30, 900000);
-    limit('loginnick:' + nick.toLowerCase(), 10, 900000);
+    /* per address and nickname, so a stranger cannot lock someone else out; a high global cap per nickname still stops distributed guessing */
+    limit('loginnick:' + c.ip + ':' + nick.toLowerCase(), 10, 900000);
+    limit('loginnickall:' + nick.toLowerCase(), 100, 900000);
     const u = q('SELECT * FROM users WHERE nick=?').get(nick);
     const ok = u ? await verifyPassword(String(c.body.password || ''), u.pw) : (await verifyPassword('x', 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$' + Buffer.alloc(64).toString('base64')), false);
     if (!ok) throw new HttpError(401, 'bad_credentials');
@@ -350,6 +368,7 @@ function createApp(opts = {}) {
   route('PATCH', '/api/me', async (c) => {
     const user = needUser(c), b = c.body;
     const set = {};
+    let pwChanged = false;
     if ('name' in b) set.name = str(b.name, { max: 40, name: 'name' });
     if ('email' in b) { const e = str(b.email, { max: 80, name: 'email' }); if (e && !EMAIL_RE.test(e)) throw bad('invalid_email'); set.email = e; }
     if ('bio' in b) set.bio = str(b.bio, { max: 200, name: 'bio' });
@@ -368,9 +387,12 @@ function createApp(opts = {}) {
       if (!(await verifyPassword(String(b.currentPassword || ''), user.pw))) throw new HttpError(401, 'bad_credentials');
       checkPassword(b.password);
       set.pw = await hashPassword(b.password);
+      pwChanged = true;
     }
     const keys = Object.keys(set);
     if (keys.length) q(`UPDATE users SET ${keys.map((k) => k + '=?').join(',')} WHERE id=?`).run(...keys.map((k) => set[k]), user.id);
+    /* a password change signs out every other device; this one stays signed in */
+    if (pwChanged) q('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').run(user.id, sha(cookieOf(c.req, COOKIE)));
     broadcast();
     return {};
   });
@@ -421,7 +443,7 @@ function createApp(opts = {}) {
       for (const p of q('SELECT id FROM posts WHERE host=?').all(user.id)) { q('DELETE FROM messages WHERE room=?').run('post-' + p.id); q('DELETE FROM reads WHERE room=?').run('post-' + p.id); }
       for (const ct of q("SELECT photo FROM catches WHERE by_user=? AND photo<>''").all(user.id)) fs.rm(path.join(uploadDir, ct.photo), { force: true }, () => {});
       if (user.avatar) fs.rm(path.join(uploadDir, user.avatar), { force: true }, () => {});
-      q("DELETE FROM messages WHERE room LIKE 'dm-%' AND (room LIKE ? OR room LIKE ?)").run(`dm-${user.id}-%`, `dm-%-${user.id}`);
+      for (const r of q('SELECT room FROM dm_rooms WHERE user_a=? OR user_b=?').all(user.id, user.id)) { q('DELETE FROM messages WHERE room=?').run(r.room); q('DELETE FROM reads WHERE room=?').run(r.room); }
       q('DELETE FROM users WHERE id=?').run(user.id);
     });
     setCookie(c.res, '', 0);
@@ -520,7 +542,12 @@ function createApp(opts = {}) {
     if (!p) throw new HttpError(404, 'not_found');
     if (p.host !== user.id && !isAdmin(user)) throw new HttpError(403, 'forbidden');
     if (p.host !== user.id) audit(user, 'post.delete', p.id, p.spot + ' ' + p.date);
-    tx(db, () => removePost(p));
+    tx(db, () => {
+      /* tell everyone who was going (except whoever is cancelling) that the trip is off */
+      const now = nowISO();
+      for (const m of q('SELECT user_id FROM post_members WHERE post_id=? AND user_id<>?').all(p.id, user.id)) q('INSERT INTO inbox(user_id,kind,body,ref_text,created_at) VALUES(?,?,?,?,?)').run(m.user_id, 'trip_cancelled', (p.spot === 'custom' ? p.custom : p.spot) + '|' + p.date + '|' + p.time, '', now);
+      removePost(p);
+    });
     broadcast();
     return {};
   });
@@ -555,7 +582,7 @@ function createApp(opts = {}) {
         const res = q('UPDATE posts SET seats_free=seats_free-1 WHERE id=? AND seats_free>0').run(p.id);
         if (!res.changes) throw new HttpError(409, 'no_seats');
       }
-      q('INSERT OR IGNORE INTO post_members(post_id,user_id) VALUES(?,?)').run(p.id, uid);
+      q('INSERT OR IGNORE INTO post_members(post_id,user_id,ride) VALUES(?,?,?)').run(p.id, uid, r.need_ride ? 1 : 0);
       q('DELETE FROM post_requests WHERE post_id=? AND user_id=?').run(p.id, uid);
       addMessage('post-' + p.id, uid, '', 'joined');
     });
@@ -571,14 +598,76 @@ function createApp(opts = {}) {
     return {};
   });
 
+  /* Trip membership: a member can leave, the host can remove someone, the host can edit. A ride seat taken by that member is freed. */
+  function dropMember(p, uid) {
+    tx(db, () => {
+      const m = q('SELECT ride FROM post_members WHERE post_id=? AND user_id=?').get(p.id, uid);
+      if (!m) return;
+      q('DELETE FROM post_members WHERE post_id=? AND user_id=?').run(p.id, uid);
+      if (m.ride) q('UPDATE posts SET seats_free=MIN(seats,seats_free+1) WHERE id=?').run(p.id);
+      addMessage('post-' + p.id, uid, '', 'left');
+    });
+  }
+  route('POST', '/api/posts/:id/leave', (c) => {
+    const user = needUser(c), p = q('SELECT * FROM posts WHERE id=?').get(c.params.id);
+    if (!p) throw new HttpError(404, 'not_found');
+    if (p.host === user.id) throw new HttpError(409, 'host_cannot_leave');
+    if (!isPostMember(p.id, user.id)) throw new HttpError(404, 'not_member');
+    dropMember(p, user.id);
+    broadcast();
+    return {};
+  });
+  route('DELETE', '/api/posts/:id/members/:uid', (c) => {
+    const user = needUser(c), p = q('SELECT * FROM posts WHERE id=?').get(c.params.id);
+    if (!p) throw new HttpError(404, 'not_found');
+    if (p.host !== user.id) throw new HttpError(403, 'forbidden');
+    if (c.params.uid === p.host) throw new HttpError(409, 'host_cannot_leave');
+    if (!isPostMember(p.id, c.params.uid)) throw new HttpError(404, 'not_member');
+    dropMember(p, c.params.uid);
+    q('INSERT INTO inbox(user_id,kind,body,ref_text,created_at) VALUES(?,?,?,?,?)').run(c.params.uid, 'trip_removed', (p.spot === 'custom' ? p.custom : p.spot) + '|' + p.date + '|' + p.time, '', nowISO());
+    broadcast();
+    return {};
+  });
+  route('PATCH', '/api/posts/:id', (c) => {
+    const user = needUser(c), b = c.body, p = q('SELECT * FROM posts WHERE id=?').get(c.params.id);
+    limit('w:' + user.id, 120, 60000);
+    if (!p) throw new HttpError(404, 'not_found');
+    if (p.host !== user.id) throw new HttpError(403, 'forbidden');
+    const set = {};
+    if ('date' in b) { if (!validDate(b.date) || b.date < dayStr(-1)) throw bad('invalid_date'); set.date = b.date; }
+    if ('time' in b) { if (!validTime(b.time)) throw bad('invalid_time'); set.time = b.time; }
+    if ('spot' in b) {
+      if (b.spot === 'custom') { set.spot = 'custom'; set.custom = str(b.custom, { min: 1, max: 40, name: 'spot' }); }
+      else if (spotOk(b.spot)) { set.spot = b.spot; set.custom = ''; } else throw bad('invalid_spot');
+    }
+    if ('meet' in b) set.meet = str(b.meet, { min: 1, max: 80, name: 'meet' });
+    if ('fish' in b) { if (!FISH_IDS.has(b.fish)) throw bad('invalid_fish'); set.fish = b.fish; }
+    if ('note' in b) set.note = str(b.note, { max: 240, name: 'note' });
+    if ('seats' in b && p.transport === 'car') {
+      const seats = intIn(b.seats, 0, 7, 'seats'), taken = p.seats - p.seats_free;
+      if (seats < taken) throw new HttpError(409, 'seats_taken');
+      set.seats = seats; set.seats_free = seats - taken;
+    }
+    const keys = Object.keys(set);
+    if (keys.length) {
+      q(`UPDATE posts SET ${keys.map((k) => k + '=?').join(',')} WHERE id=?`).run(...keys.map((k) => set[k]), p.id);
+      if ('date' in set || 'time' in set || 'spot' in set) addMessage('post-' + p.id, user.id, '', 'edited');
+    }
+    broadcast();
+    return {};
+  });
+
   /* catches */
   function savePhoto(dataUrl) {
     const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl || '');
     if (!m) throw bad('invalid_photo');
     const buf = Buffer.from(m[1], 'base64');
     if (buf.length > 1_800_000 || buf.length < 200 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) throw bad('invalid_photo');
+    /* The browser already strips location data, but the server cannot rely on that: remove all EXIF/XMP/IPTC here too. */
+    let clean;
+    try { clean = stripJpeg(buf); } catch (_) { throw bad('invalid_photo'); }
     const name = crypto.randomBytes(12).toString('hex') + '.jpg';
-    fs.writeFileSync(path.join(uploadDir, name), buf);
+    fs.writeFileSync(path.join(uploadDir, name), clean);
     return name;
   }
   route('POST', '/api/catches', (c) => {
@@ -773,6 +862,38 @@ function createApp(opts = {}) {
   const needAdmin = (c) => { const u = needUser(c); if (!isAdmin(u)) throw new HttpError(403, 'forbidden'); return u; };
   const needOwner = (c) => { const u = needUser(c); if (!isOwner(u)) throw new HttpError(403, 'forbidden'); return u; };
   const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+
+  /* ---------- password reset with an admin-issued code ---------- */
+  route('POST', '/api/admin/reset-code', (c) => {
+    const admin = needAdmin(c);
+    limit('w:' + admin.id, 120, 60000);
+    const t = q('SELECT * FROM users WHERE nick=?').get(str(c.body.nick, { min: 2, max: 24, name: 'nick' }));
+    if (!t) throw new HttpError(404, 'no_user');
+    if ((t.role === 'admin' || t.role === 'owner') && t.id !== admin.id && !isOwner(admin)) throw new HttpError(403, 'forbidden');
+    const r = resetCode.issue(db, t.id, admin.id);
+    audit(admin, 'password.reset_code', t.id, t.nick);
+    return { code: r.code, expiresAt: r.expiresAt };
+  });
+  route('POST', '/api/reset-password', async (c) => {
+    limit('reset:' + c.ip, 20, 3600000);
+    const nick = str(c.body.nick, { min: 1, max: 24, name: 'nick' });
+    limit('resetnick:' + nick.toLowerCase(), 8, 900000);
+    const pw = checkPassword(c.body.password);
+    const u = q('SELECT * FROM users WHERE nick=?').get(nick);
+    const row = u && q('SELECT * FROM reset_codes WHERE user_id=?').get(u.id);
+    const a = Buffer.from(resetCode.hashCode(c.body.code)), b2 = Buffer.from(row ? row.code_hash : '0'.repeat(64));
+    const ok = !!row && a.length === b2.length && crypto.timingSafeEqual(a, b2) && row.expires_at > nowISO();
+    if (!ok) throw new HttpError(403, 'bad_code');
+    const hash = await hashPassword(pw);
+    tx(db, () => {
+      q('UPDATE users SET pw=? WHERE id=?').run(hash, u.id);
+      q('DELETE FROM reset_codes WHERE user_id=?').run(u.id);
+      q('DELETE FROM sessions WHERE user_id=?').run(u.id);
+    });
+    audit(u, 'password.reset', u.id, u.nick);
+    startSession(c.res, u.id, false);
+    return {};
+  });
 
   /* One-time owner claim with the secret ADMIN_SETUP_CODE from the server's environment. Works only while there is no owner. */
   route('POST', '/api/admin/claim', (c) => {

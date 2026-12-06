@@ -1,0 +1,11 @@
+# EXAMPLE. Compare paths and user with your VM before installing.
+[Unit]
+Description=Castomo nightly backup
+
+[Service]
+Type=oneshot
+User=castomo
+Environment=APP_DIR=/opt/castomo
+Environment=DATA_DIR=/var/lib/castomo
+# Environment=BACKUP_BUCKET=gs://your-bucket/castomo
+ExecStart=/opt/castomo/deploy/backup.sh

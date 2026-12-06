@@ -1,0 +1,21 @@
+# EXAMPLE only; your VM's real unit file may differ. Nothing here is applied automatically.
+[Unit]
+Description=Castomo
+After=network.target
+
+[Service]
+User=castomo
+WorkingDirectory=/opt/castomo
+Environment=PORT=3000
+Environment=HOST=127.0.0.1
+Environment=DATA_DIR=/var/lib/castomo
+Environment=COOKIE_SECURE=1
+Environment=TRUST_PROXY=1
+# number of reverse proxies in front of the app (Caddy/nginx = 1; Cloudflare + Caddy = 2)
+Environment=TRUST_PROXY_HOPS=1
+# Environment=ADMIN_SETUP_CODE=...
+ExecStart=/usr/bin/node server.js
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

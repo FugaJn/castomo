@@ -1,0 +1,5 @@
+# EXAMPLE. Caddy sets X-Forwarded-For itself and compresses responses by default.
+castomo.app {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:3000
+}

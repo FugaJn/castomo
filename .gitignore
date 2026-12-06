@@ -1,0 +1,11 @@
+# runtime data: never commit the database, photos, backups or secrets
+data/
+*.db
+*.db-wal
+*.db-shm
+backups/
+.env
+.env.*
+node_modules/
+.DS_Store
+*.tmp

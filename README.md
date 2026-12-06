@@ -17,6 +17,7 @@ Data lives in `DATA_DIR` (default `./data`): `castomo.db` (SQLite) and `uploads/
 | `DATA_DIR` | where the database and photos are stored |
 | `COOKIE_SECURE=1` | set when served over HTTPS (do this in production) |
 | `TRUST_PROXY=1` | set when behind nginx/Caddy/Cloudflare so rate limits see real IPs |
+| `TRUST_PROXY_HOPS` | number of reverse proxies in front of the app (default 1; Cloudflare + Caddy = 2). The client address is taken that many entries from the END of `X-Forwarded-For`, so forged values on the left are ignored |
 | `ADMIN_SETUP_CODE` | optional secret (16+ chars) to claim the first owner from the browser |
 
 Put it behind a reverse proxy that terminates HTTPS (Caddy is the simplest), keep the process alive with systemd or a host like Fly.io / Render / a VPS with a persistent disk.
@@ -113,3 +114,22 @@ The database adds an `avatar` column on start (schema v8).
 
 ## OpenStreetMap import
 Runs as a background job, one region at a time, and shows the current area. If it fails, the error shows `[host: code]`; check server logs for `[osm]` lines.
+
+## Phase 0 hardening (branch `phase0-hardening`)
+
+- **Password reset (admin-issued code):** Admin > Admins > "Reset a password" (or `node admin.js reset <nickname>` on the server) creates a one-hour, single-use code. The user enters it under "Forgot password?" on the login sheet. Resetting signs out all of that user's devices. Only an owner can reset an admin or owner. Every code issue and reset is in the Activity log.
+- **Photos:** the server now strips EXIF/GPS/XMP/comments from every uploaded JPEG itself (pixels untouched). For photos uploaded earlier run `node strip-uploads.js` (dry run) then `node strip-uploads.js --apply`, after a backup.
+- **Logged-out visitors** get the trip board and spots only: no catches, and for people just nickname and picture. Catches, groups and chat need an account. Anglers tab stays admin-only; every logged-in user can use "Find anglers" in the menu to search by nickname or name.
+- **Trips:** members can leave, the host can remove a member and edit date/time/spot/meeting point/fish/note/seats, and members get an inbox notice when a trip is cancelled or they are removed. A freed ride seat is returned (members accepted before this update were not recorded as taking a seat, so their seat is not returned).
+- **Sessions:** changing your password signs out your other devices. Login throttling is per address + nickname, so strangers cannot lock someone out.
+- **Database (schema v10, additive):** new tables `reset_codes`, `dm_rooms`; new column `post_members.ride`; lookup indexes. Chat room lists no longer scan the messages table.
+
+## Backups
+
+`node backup.js [dir]` writes a consistent, integrity-checked snapshot (`VACUUM INTO`) and keeps the newest 14. `deploy/backup.sh` runs it and, if `BACKUP_BUCKET=gs://...` is set, copies snapshots and photos to Google Cloud Storage. `deploy/castomo-backup.service` + `.timer` run it nightly (examples; check paths and user on your VM). **Restore:** stop the service, copy a snapshot to `DATA_DIR/castomo.db` (delete any `castomo.db-wal`/`-shm` next to it), restore `uploads/`, start the service. Rehearse this once on a spare copy.
+
+`deploy/` also holds example systemd and Caddy files. They are examples, not applied automatically.
+
+## Note on duplicate client files
+
+The repo root has `app.js` and `app.css` as well as `public/app.js` and `public/app.css`. The server only serves `public/`. The two copies differ in both directions (root has a screen-fitting tide chart; public has the bottom nav and menu), so neither is safe to delete until you decide which changes to keep.

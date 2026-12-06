@@ -254,7 +254,7 @@ function drawer() {
   const item = (k, n) => `<button class="mitem" data-act="tab" data-v="${k}"${S.tab === k ? ' aria-current="page"' : ''}>${esc(T(k))}${n ? `<span class="dot">${n > 99 ? '99+' : n}</span>` : ''}</button>`;
   return `<div class="drawer-back" data-act="menuclose"></div><aside class="drawer" role="dialog" aria-label="${esc(T('menuLbl'))}">
     <div class="drawer-top"><div class="brand"><img src="/logo.png" alt="" width="34" height="34"><b>${esc(T('brand'))}</b></div><button class="iconbtn" data-act="menuclose" aria-label="${esc(T('closeLbl'))}">${icon('close')}</button></div>
-    <nav class="mlist">${item('groups', 0)}${item('chat', unreadTotal())}${isAdmin() ? item('anglers', friends().incoming.length) + item('admin', adminBadge()) : ''}</nav>
+    <nav class="mlist">${item('groups', 0)}${item('chat', unreadTotal())}${m ? `<button class="mitem" data-act="findanglers">${esc(T('findTitle'))}</button>` : ''}${isAdmin() ? item('anglers', friends().incoming.length) + item('admin', adminBadge()) : ''}</nav>
     <div class="mset">
       <div class="seg" role="group" aria-label="Language">${seg('lang', S.lang, [['en', 'EN'], ['ja', '日本語']])}</div>
       ${m ? '' : `<div class="seg" role="group" aria-label="${esc(T('themeLbl'))}">${seg('theme', S.theme, [['auto', T('theme_auto')], ['light', T('theme_light')], ['dark', T('theme_dark')]])}</div>`}
@@ -436,7 +436,7 @@ function postCard(x) {
   const p = x.p, host = userOf(p.host), mine = p.host === myId(), member = p.members.indexOf(myId()) > -1;
   const pend = p.requests.find((r) => r.uid === myId());
   const tp = p.transport === 'car' ? `<span class="pill car">${esc(T('car'))} · ${esc(T('seatsFree')(p.seatsFree, p.seats))}</span>` : p.transport === 'ride' ? `<span class="pill ride">${esc(T('ride'))}</span>` : `<span class="pill">${esc(T('transit'))}</span>`;
-  const going = p.members.map((id) => { const u = userOf(id); return `<span class="m">${av(u)}${profLink(u)}${id === p.host ? ` <small class="muted">· ${esc(T('hostTag'))}</small>` : ''}</span>`; }).join('');
+  const going = p.members.map((id) => { const u = userOf(id); return `<span class="m">${av(u)}${profLink(u)}${id === p.host ? ` <small class="muted">· ${esc(T('hostTag'))}</small>` : ''}${mine && id !== p.host ? ` <button class="linkbtn small" data-act="kick" data-p="${p.id}" data-u="${esc(id)}" aria-label="${esc(T('kickLbl'))}">✕</button>` : ''}</span>`; }).join('');
   const meet = p.meet ? esc(p.meet) : `<span class="locked">${esc(T('meetLocked'))}</span>`;
   const chatBtn = `<button class="btn sm" data-act="tripchat" data-p="${p.id}">${esc(T('openChat'))}</button>`;
   let action = '';
@@ -445,8 +445,8 @@ function postCard(x) {
       const u = userOf(r.uid), full = r.needRide && p.seatsFree <= 0;
       return `<div class="req"><div class="row"><span class="row" style="gap:8px">${av(u)}<b>${profLink(u)}</b>${r.needRide ? `<span class="pill ride">${esc(T('needsRide'))}</span>` : ''}${r.canDrive ? `<span class="pill car">${esc(T('canDrive'))}</span>` : ''}</span>
         <span class="row" style="gap:6px"><button class="btn sm primary" data-act="accept" data-p="${p.id}" data-u="${esc(r.uid)}"${full ? ' disabled' : ''}>${esc(full ? T('full') : T('accept'))}</button><button class="btn sm" data-act="decline" data-p="${p.id}" data-u="${esc(r.uid)}">${esc(T('decline'))}</button></span></div>${r.msg ? `<div class="small">${esc(r.msg)}</div>` : ''}</div>`;
-    }).join('') : `<div class="muted small">${esc(T('noReq'))}</div>`) + `<div class="row">${chatBtn}<button class="btn sm warn" data-act="delpost" data-p="${p.id}">${esc(T('cancelTrip'))}</button></div></div>`;
-  } else if (member) action = `<div class="row"><span class="pill good">${esc(T('youIn'))}</span>${chatBtn}</div>`;
+    }).join('') : `<div class="muted small">${esc(T('noReq'))}</div>`) + `<div class="row">${chatBtn}<button class="btn sm" data-act="editpost" data-p="${p.id}">${esc(T('editTrip'))}</button><button class="btn sm warn" data-act="delpost" data-p="${p.id}">${esc(T('cancelTrip'))}</button></div></div>`;
+  } else if (member) action = `<div class="row"><span class="pill good">${esc(T('youIn'))}</span>${chatBtn}<button class="btn sm" data-act="leavetrip" data-p="${p.id}">${esc(T('leaveTrip'))}</button></div>`;
   else if (pend) action = `<div class="row"><span class="pill">${esc(T('requested'))}</span><button class="btn sm" data-act="cancelreq" data-p="${p.id}">${esc(T('cancelReq'))}</button></div>`;
   else action = `<div><button class="btn primary" data-act="join" data-p="${p.id}">${esc(T('requestJoin'))}</button></div>`;
   const mod = isAdmin() && !mine ? `<div><button class="btn sm warn" data-act="delpost" data-p="${p.id}" data-admin="1">${esc(T('adminRemove'))}</button></div>` : !mine ? `<div>${reportBtn('post', p.id)}</div>` : '';
@@ -920,6 +920,10 @@ function adminView() {
     const owner = !!me().owner;
     body = `<div class="panel pad"><b>${esc(T('whitelistTitle'))}</b><p class="muted">${esc(T('whitelistBody'))}</p>
      ${a.admins.map((u) => `<div class="mrow"><span>${av(u)}<b>${esc(u.nick)}</b> <span class="pill ${u.role === 'owner' ? 'good' : ''}">${esc(T('role_' + u.role))}</span></span>${owner && u.role === 'admin' ? `<button class="btn sm warn" data-act="rmadmin" data-id="${esc(u.id)}">${esc(T('removeBtn'))}</button>` : ''}</div>`).join('')}
+      ${'' /* reset codes */}
+     <div class="panel pad" style="margin-top:12px"><b>${esc(T('resetAdminTitle'))}</b><p class="muted small">${esc(T('resetAdminNote'))}</p>
+      <form class="row" data-form="resetcode"><input type="text" id="rc-nick" maxlength="24" required placeholder="${esc(T('adminNickPh'))}" aria-label="${esc(T('adminNickPh'))}" style="flex:1;min-width:180px"><button class="btn primary" type="submit">${esc(T('resetCodeBtn'))}</button></form>
+      ${S.resetCode ? `<p class="fbtext">${esc(T('resetCodeShown')(S.resetCode.nick))} <b class="num" style="font-size:1.3em;letter-spacing:.08em">${esc(S.resetCode.code)}</b></p>` : ''}</div>
      ${owner ? `<form class="row" data-form="adminadd" style="margin-top:12px"><input type="text" id="adm-nick" maxlength="24" required placeholder="${esc(T('adminNickPh'))}" aria-label="${esc(T('adminNickPh'))}" style="flex:1;min-width:180px"><button class="btn primary" type="submit">${esc(T('addAdmin'))}</button></form><p class="muted small">${esc(T('adminAddNote'))}</p>` : `<p class="muted small">${esc(T('ownerOnly'))}</p>`}</div>`;
   } else {
     body = a.audit.length ? `<div class="panel tablewrap"><table class="tbl"><thead><tr><th>${esc(T('whenLbl'))}</th><th>${esc(T('actorLbl'))}</th><th>${esc(T('actionLbl'))}</th><th>${esc(T('detailLbl'))}</th></tr></thead><tbody>${a.audit.map((r) => `<tr><td class="num">${esc(timeStr(r.created_at))}</td><td>${esc(r.actor_nick)}</td><td>${esc(r.action)}</td><td class="muted">${esc(r.target)}${r.detail ? ' · ' + esc(r.detail) : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="panel empty">${esc(T('noActivity'))}</div>`;
@@ -952,12 +956,29 @@ function authSheet() {
   const reg = S.sheet.mode === 'register';
   const head = `<h2>${esc(reg ? T('createAccount') : T('logIn'))}</h2>${S.sheet.why ? `<p class="muted small">${esc(S.sheet.why)}</p>` : ''}`;
   const sw = `<p class="small muted">${esc(reg ? T('haveAccount') : T('noAccount'))} <button class="linkbtn" type="button" data-act="authmode" data-v="${reg ? 'login' : 'register'}">${esc(reg ? T('logIn') : T('signUp'))}</button></p>`;
-  if (!reg) return sheetWrap(`${head}<form data-form="login" style="display:grid;gap:12px"><label class="f">${esc(T('nick'))}<input type="text" id="l-nick" required maxlength="24" autocomplete="username"></label>${pwField('l-pw', T('pwLbl'), 'current-password')}<label class="check"><input type="checkbox" id="l-keep"${S.keep === false ? '' : ' checked'}> ${esc(T('keepLogged'))}</label><p class="err" id="auth-err" role="alert"></p>${btnRow('closesheet', T('logIn'))}</form>${sw}`);
+  if (!reg) return sheetWrap(`${head}<form data-form="login" style="display:grid;gap:12px"><label class="f">${esc(T('nick'))}<input type="text" id="l-nick" required maxlength="24" autocomplete="username"></label>${pwField('l-pw', T('pwLbl'), 'current-password')}<label class="check"><input type="checkbox" id="l-keep"${S.keep === false ? '' : ' checked'}> ${esc(T('keepLogged'))}</label><p class="err" id="auth-err" role="alert"></p>${btnRow('closesheet', T('logIn'))}</form><p class="small"><button class="linkbtn" type="button" data-act="forgot">${esc(T('forgotLink'))}</button></p>${sw}`);
   return sheetWrap(`${head}<p class="muted small">${esc(T('regNote'))}</p><form data-form="register" style="display:grid;gap:12px" autocomplete="off"><label class="f">${esc(T('nick'))}<input type="text" id="r-nick" required minlength="2" maxlength="24" autocomplete="username"><span class="hint">${esc(T('nickRule'))}</span></label>
    ${pwField('r-pw', T('pwLbl'), 'new-password')}${pwField('r-pw2', T('pwConfirm'), 'new-password')}<div class="small muted">${esc(T('pwRules'))}</div><ul class="pwl" id="pw-list" aria-live="polite">${pwListHtml('', '')}</ul>
    <div class="two"><label class="f">${esc(T('name'))}<input type="text" id="r-name" maxlength="40"></label><label class="f">${esc(T('email'))}<input type="email" id="r-email" maxlength="80" autocomplete="email"></label></div>
    <p class="small muted" id="email-note">${esc(T('emailNote'))}</p>
    <label class="f">${esc(T('homespot'))}<select id="r-spot">${spotOpts(homeSpotId())}</select></label><p class="err" id="auth-err" role="alert"></p>${btnRow('closesheet', T('createBtn'), 'r-submit').replace('id="r-submit"', 'id="r-submit" disabled')}</form>${sw}`);
+}
+function forgotSheet() {
+  return sheetWrap(`<h2>${esc(T('forgotTitle'))}</h2><p class="muted small">${esc(T('forgotBody'))}</p><form data-form="forgot" style="display:grid;gap:12px" autocomplete="off">
+   <label class="f">${esc(T('nick'))}<input type="text" id="f-nick" required maxlength="24" autocomplete="username"></label>
+   <label class="f">${esc(T('resetCodeLbl'))}<input type="text" id="f-code" required maxlength="20" autocomplete="off" autocapitalize="characters" placeholder="XXXXX-XXXXX"></label>
+   ${pwField('f-pw', T('newPwLbl'), 'new-password')}<div class="small muted">${esc(T('pwRules'))}</div><p class="err" id="auth-err" role="alert"></p>${btnRow('closesheet', T('resetBtn'))}</form>
+   <p class="small"><button class="linkbtn" type="button" data-act="login">${esc(T('logIn'))}</button></p>`);
+}
+function findResults(q) {
+  q = (q || '').trim().toLowerCase();
+  if (!q) return `<p class="muted small">${esc(T('findHint'))}</p>`;
+  const rows = (S.data.users || []).filter((u) => u.id !== myId() && [u.nick, u.name].join(' ').toLowerCase().indexOf(q) > -1).slice(0, 20);
+  return rows.length ? rows.map((u) => `<div class="mrow"><span class="row" style="gap:8px">${av(u)}<b>${profLink(u)}</b>${u.name ? `<span class="muted small">${esc(u.name)}</span>` : ''}</span><button class="btn sm" data-act="profile" data-u="${esc(u.id)}">${esc(T('message'))}</button></div>`).join('') : `<p class="muted small">${esc(T('noOne'))}</p>`;
+}
+function findSheet() {
+  return sheetWrap(`<h2>${esc(T('findTitle'))}</h2><input type="text" id="fq" placeholder="${esc(T('findPh'))}" aria-label="${esc(T('findPh'))}" autocomplete="off" maxlength="24" style="width:100%"><div id="fresults" style="margin-top:12px">${findResults('')}</div>
+   <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-act="closesheet">${esc(T('close'))}</button></div>`);
 }
 function accountSheet() {
   const m = me(), u = userOf(m.id);
@@ -995,15 +1016,17 @@ function profileSheet() {
 }
 function postSheet() {
   const d = new Date(); d.setDate(d.getDate() + 3);
-  return sheetWrap(`<h2>${esc(T('postTitle'))}</h2><form data-form="post" style="display:grid;gap:12px">
-   <div class="two"><label class="f">${esc(T('date'))}<input type="date" id="p-date" required min="${todayStr()}" value="${ymd(d)}"></label><label class="f">${esc(T('time'))}<input type="time" id="p-time" required value="05:30"></label></div>
-   <div class="two"><label class="f">${esc(T('spotLbl'))}<select id="p-spot">${spotOpts(homeSpotId(), { custom: true })}</select></label><label class="f">${esc(T('targetLbl'))}<select id="p-fish">${fishOpts('any', false)}</select></label></div>
+  const e = S.sheet.edit ? find(S.data.posts, S.sheet.edit) : null;
+  if (S.sheet.edit && !e) return '';
+  return sheetWrap(`<h2>${esc(T(e ? 'editTrip' : 'postTitle'))}</h2><form data-form="post" style="display:grid;gap:12px">
+   <div class="two"><label class="f">${esc(T('date'))}<input type="date" id="p-date" required min="${todayStr()}" value="${e ? esc(e.date) : ymd(d)}"></label><label class="f">${esc(T('time'))}<input type="time" id="p-time" required value="${e ? esc(e.time) : '05:30'}"></label></div>
+   <div class="two"><label class="f">${esc(T('spotLbl'))}<select id="p-spot">${e && e.spot === 'custom' ? `<option value="c:${esc(e.custom)}" selected>${esc(e.custom)}</option>` : ''}${spotOpts(e ? (e.spot === 'custom' ? '' : e.spot) : homeSpotId(), { custom: true })}</select></label><label class="f">${esc(T('targetLbl'))}<select id="p-fish">${fishOpts(e ? e.fish : 'any', false)}</select></label></div>
    <label class="f" id="p-customwrap" hidden>${esc(T('customName'))}<input type="text" id="p-custom" maxlength="40"></label>
-   <label class="f">${esc(T('meetLbl'))}<input type="text" id="p-meet" required maxlength="80"></label>
+   <label class="f">${esc(T('meetLbl'))}<input type="text" id="p-meet" required maxlength="80" value="${e ? esc(e.meet) : ''}"></label>
    <div class="opts" role="radiogroup" aria-label="${esc(T('howGet'))}"><div class="small muted"><b>${esc(T('howGet'))}</b></div>
-   <label><input type="radio" name="p-tr" value="car" checked> ${esc(T('optCar'))}</label><label><input type="radio" name="p-tr" value="ride"> ${esc(T('optRide'))}</label><label><input type="radio" name="p-tr" value="transit"> ${esc(T('optTransit'))}</label></div>
-   <label class="f" id="p-seatwrap">${esc(T('seatsOffer'))}<input type="number" id="p-seats" min="0" max="7" value="2"></label>
-   <label class="f">${esc(T('noteLbl'))}<textarea id="p-note" maxlength="240"></textarea></label>${btnRow('closesheet', T('publish'))}</form>`);
+   <label><input type="radio" name="p-tr" value="car"${!e || e.transport === 'car' ? ' checked' : ''}${e ? ' disabled' : ''}> ${esc(T('optCar'))}</label><label><input type="radio" name="p-tr" value="ride"${e && e.transport === 'ride' ? ' checked' : ''}${e ? ' disabled' : ''}> ${esc(T('optRide'))}</label><label><input type="radio" name="p-tr" value="transit"${e && e.transport === 'transit' ? ' checked' : ''}${e ? ' disabled' : ''}> ${esc(T('optTransit'))}</label></div>
+   <label class="f" id="p-seatwrap"${e && e.transport !== 'car' ? ' hidden' : ''}>${esc(T('seatsOffer'))}<input type="number" id="p-seats" min="0" max="7" value="${e ? e.seats : 2}"></label>
+   <label class="f">${esc(T('noteLbl'))}<textarea id="p-note" maxlength="240">${e ? esc(e.note) : ''}</textarea></label>${btnRow('closesheet', T(e ? 'saveBtn' : 'publish'))}</form>`);
 }
 function catchSheet() {
   return sheetWrap(`<h2>${esc(T('shareCatch'))}</h2><form data-form="catch" style="display:grid;gap:12px">
@@ -1075,12 +1098,13 @@ function reportsList() {
   return `<div class="chips" style="margin-bottom:12px">${chips}</div>${cards || `<div class="panel empty">${esc(T('rp_none'))}</div>`}`;
 }
 const unreadCount = () => ((S.data && S.data.inbox) || []).filter((m) => !m.read_at).length;
+function tripInfo(body) { const [sp, d, t] = String(body).split('|'); const s = (S.spots || []).find((x) => x.id === sp); return [s ? s[S.lang] : sp, d, t]; }
 function inboxSheet() {
   const list = (S.data.inbox || []);
   const fresh = S.inboxNew || [];
   const body = list.length ? list.map((m) => `<article class="fbmine"${fresh.indexOf(m.id) > -1 ? ' style="border:1px solid var(--accent)"' : ''}>
-    <div class="row" style="gap:8px"><span class="pill car">${esc(T(m.kind === 'new_spot' ? 'ns_inboxTag' : 'fromAdmin'))}</span><span class="muted small">${esc(timeStr(m.created_at))}</span></div>
-    <p class="fbtext">${esc(m.kind === 'moderation' ? T('modMsg')(m.body.split('|')[0], m.body.split('|')[1]) : m.kind === 'new_spot' ? T('ns_inboxMsg')(+m.body.split('|')[0], +m.body.split('|')[1]) : m.body)}</p>
+    <div class="row" style="gap:8px"><span class="pill car">${esc(T(m.kind === 'new_spot' ? 'ns_inboxTag' : /^trip_/.test(m.kind) ? 'tripNoticeTag' : 'fromAdmin'))}</span><span class="muted small">${esc(timeStr(m.created_at))}</span></div>
+    <p class="fbtext">${esc(/^trip_/.test(m.kind) ? T(m.kind === 'trip_cancelled' ? 'tripCancelledMsg' : 'tripRemovedMsg')(...tripInfo(m.body)) : m.kind === 'moderation' ? T('modMsg')(m.body.split('|')[0], m.body.split('|')[1]) : m.kind === 'new_spot' ? T('ns_inboxMsg')(+m.body.split('|')[0], +m.body.split('|')[1]) : m.body)}</p>
     ${m.kind === 'new_spot' && isAdmin() ? `<div class="row"><button class="btn sm primary" data-act="reviewspots">${esc(T('ns_review'))}</button></div>` : ''}
     ${m.ref_text ? `<p class="small muted">${esc(T(m.kind === 'moderation' ? 'aboutYourContent' : 'aboutYourFeedback'))}: ${esc(m.ref_text)}</p>` : ''}
     <div class="row" style="justify-content:flex-end"><button class="linkbtn small" data-act="delinbox" data-id="${m.id}">${esc(T('del'))}</button></div></article>`).join('') : `<p class="muted">${esc(T('inboxEmpty'))}</p>`;
@@ -1097,6 +1121,8 @@ function sheetHtml() {
   if (!S.sheet) return '';
   switch (S.sheet.k) {
     case 'auth': return authSheet();
+    case 'forgot': return forgotSheet();
+    case 'find': return me() ? findSheet() : '';
     case 'account': return me() ? accountSheet() : '';
     case 'profile': return profileSheet();
     case 'post': return postSheet();
@@ -1303,6 +1329,11 @@ const A = {
   closesheet() { closeSheet(); }, scrim(el, e) { if (e.target !== el) return false; closeSheet(); },
   pwtoggle(el) { $$('#r-pw,#r-pw2').forEach((i) => { i.type = i.type === 'password' ? 'text' : 'password'; }); return false; },
   newpost() { if (!needLogin()) return false; S.sheet = { k: 'post' }; },
+  forgot() { S.sheet = { k: 'forgot' }; },
+  findanglers() { S.menu = false; S.sheet = { k: 'find' }; },
+  editpost(el) { S.sheet = { k: 'post', edit: el.dataset.p }; },
+  leavetrip(el) { if (confirm(T('confirmLeaveTrip'))) act(api('POST', '/api/posts/' + el.dataset.p + '/leave')); return false; },
+  kick(el) { if (confirm(T('confirmKick'))) act(api('DELETE', '/api/posts/' + el.dataset.p + '/members/' + encodeURIComponent(el.dataset.u))); return false; },
   newcatch() { if (!needLogin()) return false; S.photo = null; S.gps = null; S.shotDate = ''; S.sheet = { k: 'catch' }; },
   newgroup() { if (!needLogin()) return false; S.sheet = { k: 'group' }; },
   join(el) { if (!needLogin()) return false; S.sheet = { k: 'join', p: el.dataset.p }; },
@@ -1379,6 +1410,7 @@ document.addEventListener('change', (e) => {
 document.addEventListener('input', (e) => {
   const id = e.target.id;
   if (id === 'q') { S.q = e.target.value; $('#results').innerHTML = anglerList(); }
+  else if (id === 'fq') { const box = $('#fresults'); if (box) box.innerHTML = findResults(e.target.value); }
   else if (id === 'mapq') { S.mapQ = e.target.value; S.mapSel = null; const box = $('#mapside'); if (box) box.innerHTML = mapSideHtml(); if (M.map) syncSel(); }
   else if (id === 'aspq') { S.spotQ = e.target.value; const box = $('#aspots'); if (box) box.innerHTML = spotTable(); }
   else if (id === 'r-pw' || id === 'r-pw2') pwRefresh('r-pw', 'r-pw2', 'pw-list', 'r-submit', false);
@@ -1415,6 +1447,13 @@ const FORMS = {
   login() {
     api('POST', '/api/login', { nick: val('l-nick').trim(), password: val('l-pw'), keep: !!(document.getElementById('l-keep') || {}).checked }).then(() => { closeSheet(); return load().then(() => { if (isAdmin()) loadAdmin(); toast(T('welcomeBack')); }); }).catch((e) => setErr('auth-err', e));
   },
+  forgot() {
+    api('POST', '/api/reset-password', { nick: val('f-nick').trim(), code: val('f-code').trim(), password: val('f-pw') })
+      .then(() => { closeSheet(); return load().then(() => toast(T('resetDone'))); }).catch((e) => setErr('auth-err', e));
+  },
+  resetcode() {
+    api('POST', '/api/admin/reset-code', { nick: val('rc-nick').trim() }).then((r) => { S.resetCode = { nick: val('rc-nick').trim(), code: r.code }; render(); }).catch(fail);
+  },
   register() {
     const pw = val('r-pw'); if (!(pwOk(pwChecks(pw)) && pw === val('r-pw2'))) return;
     api('POST', '/api/register', { nick: val('r-nick').trim(), password: pw, name: val('r-name').trim(), email: val('r-email').trim(), spot: val('r-spot'), lang: S.lang })
@@ -1442,6 +1481,15 @@ const FORMS = {
   },
   post() {
     const v = val('p-spot'); let spot = v, custom = '';
+    if (S.sheet && S.sheet.edit) {
+      const pid = S.sheet.edit, ep = find(S.data.posts, pid);
+      if (v.indexOf('c:') === 0) { spot = 'custom'; custom = v.slice(2); } else if (v === '__new') { custom = val('p-custom').trim(); if (!custom) { $('#p-custom').focus(); return; } spot = 'custom'; }
+      const body = { date: val('p-date'), time: val('p-time'), spot, meet: val('p-meet').trim(), fish: val('p-fish'), note: val('p-note').trim() };
+      if (spot === 'custom') body.custom = custom;
+      if (ep && ep.transport === 'car') body.seats = parseInt(val('p-seats'), 10) || 0;
+      api('PATCH', '/api/posts/' + pid, body).then(() => { closeSheet(); return load().then(() => { toast(T('saved')); render(); }); }).catch(fail);
+      return;
+    }
     if (v === '__new') { custom = val('p-custom').trim(); if (!custom) { $('#p-custom').focus(); return; } spot = 'custom'; }
     else if (v.indexOf('c:') === 0) { spot = 'custom'; custom = v.slice(2); }
     if (custom) { const cs = customSpots(); if (cs.indexOf(custom) < 0) { cs.push(custom); LS.set('custom', cs.slice(-20)); } }

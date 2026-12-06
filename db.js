@@ -277,6 +277,37 @@ function openDb(file) {
   if (v < 9) tx(db, () => {
     db.exec(`ALTER TABLE catches ADD COLUMN lat REAL; ALTER TABLE catches ADD COLUMN lng REAL; ALTER TABLE candidates ADD COLUMN notified_at TEXT; PRAGMA user_version=9`);
   });
+  /* v10: admin-issued password reset codes; a dm_rooms index so chat lists never scan the messages table;
+     remember which trip members took a ride seat (so the seat can be freed when they leave); lookup indexes. */
+  if (v < 10) tx(db, () => {
+    db.exec(`CREATE TABLE reset_codes(
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      code_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      created_by TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE dm_rooms(
+      room TEXT PRIMARY KEY,
+      user_a TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      user_b TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX dm_rooms_a ON dm_rooms(user_a);
+    CREATE INDEX dm_rooms_b ON dm_rooms(user_b);
+    ALTER TABLE post_members ADD COLUMN ride INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX post_members_user ON post_members(user_id);
+    CREATE INDEX catches_user ON catches(by_user, created_at);
+    CREATE INDEX post_requests_user ON post_requests(user_id);
+    CREATE INDEX group_members_user ON group_members(user_id);
+    CREATE INDEX posts_host ON posts(host);`);
+    /* backfill dm_rooms from existing direct-message rooms ("dm-<idA>-<idB>", ids are hex without dashes) */
+    const ins = db.prepare('INSERT OR IGNORE INTO dm_rooms(room,user_a,user_b) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM users WHERE id=?) AND EXISTS(SELECT 1 FROM users WHERE id=?)');
+    for (const r of db.prepare("SELECT DISTINCT room FROM messages WHERE room LIKE 'dm-%'").all()) {
+      const m = /^dm-([0-9a-f]+)-([0-9a-f]+)$/.exec(r.room);
+      if (m) ins.run(r.room, m[1], m[2], m[1], m[2]);
+    }
+    db.exec('PRAGMA user_version=10');
+  });
   seedSpots(db);
   /* Fill missing coordinates for built-in spots only; an admin's own edits are never overwritten. */
   const fill = db.prepare('UPDATE spots SET lat=?, lng=? WHERE id=? AND lat IS NULL');
