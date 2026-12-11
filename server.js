@@ -581,29 +581,47 @@ function createApp(opts = {}) {
     fs.writeFileSync(path.join(uploadDir, name), buf);
     return name;
   }
-  route('POST', '/api/catches', (c) => {
-    const user = needUser(c), b = c.body;
-    limit('w:' + user.id, 120, 60000);
+  /* Fields a catch owner sets when posting and may change later (everything except the photo and its GPS). */
+  function catchFields(b, prev) {
     if (!FISH_IDS.has(b.fish) || b.fish === 'any') throw bad('invalid_fish');
     if (!validDate(b.date) || b.date > dayStr(1)) throw bad('invalid_date');
     const loc = b.loc || {};
     let lv;
-    if (loc.k === 'spot' && spotOk(loc.v)) lv = loc.v;
+    if (prev && loc.k === prev.loc_k && loc.v === prev.loc_v) lv = prev.loc_v; /* unchanged, even if that spot was later hidden */
+    else if (loc.k === 'spot' && spotOk(loc.v)) lv = loc.v;
     else if (loc.k === 'area' && PREF_IDS.has(loc.v)) lv = loc.v;
     else if (loc.k === 'custom') lv = str(loc.v, { min: 1, max: 40, name: 'loc' });
     else throw bad('invalid_loc');
     const size = b.size ? intIn(b.size, 1, 300, 'size') : 0;
     const t = b.tackle || {};
+    return { date: b.date, locK: loc.k, locV: lv, fish: b.fish, size, cap: str(b.cap, { max: 240, name: 'cap' }),
+      rod: str(t.rod, { max: 60, name: 'rod' }), reel: str(t.reel, { max: 60, name: 'reel' }), line: str(t.line, { max: 60, name: 'line' }), lure: str(t.lure, { max: 60, name: 'lure' }), pub: t.pub ? 1 : 0 };
+  }
+  route('POST', '/api/catches', (c) => {
+    const user = needUser(c), b = c.body;
+    limit('w:' + user.id, 120, 60000);
+    const f = catchFields(b);
     const photo = b.photo ? savePhoto(b.photo) : '';
     const id = rid();
     const g = b.gps;
     const hasGps = !!(g && validLat(g.lat) && validLng(g.lng));
     const glat = hasGps ? Math.round(g.lat * 1e5) / 1e5 : null, glng = hasGps ? Math.round(g.lng * 1e5) / 1e5 : null;
     q('INSERT INTO catches(id,by_user,when_date,loc_k,loc_v,fish,size,photo,cap,rod,reel,line,lure,tackle_pub,created_at,lat,lng) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(id, user.id, b.date, loc.k, lv, b.fish, size, photo, str(b.cap, { max: 240, name: 'cap' }), str(t.rod, { max: 60, name: 'rod' }), str(t.reel, { max: 60, name: 'reel' }), str(t.line, { max: 60, name: 'line' }), str(t.lure, { max: 60, name: 'lure' }), t.pub ? 1 : 0, nowISO(), glat, glng);
+      .run(id, user.id, f.date, f.locK, f.locV, f.fish, f.size, photo, f.cap, f.rod, f.reel, f.line, f.lure, f.pub, nowISO(), glat, glng);
     if (hasGps) { try { trackHit(id, user.id, glat, glng); } catch (e) { console.warn('[spots] ' + e.message); } }
     broadcast();
     return { id };
+  });
+  route('PATCH', '/api/catches/:id', (c) => {
+    const user = needUser(c), r = q('SELECT * FROM catches WHERE id=?').get(c.params.id);
+    if (!r) throw new HttpError(404, 'not_found');
+    if (r.by_user !== user.id) throw new HttpError(403, 'forbidden');
+    limit('w:' + user.id, 120, 60000);
+    const f = catchFields(c.body, r);
+    q('UPDATE catches SET when_date=?,loc_k=?,loc_v=?,fish=?,size=?,cap=?,rod=?,reel=?,line=?,lure=?,tackle_pub=? WHERE id=?')
+      .run(f.date, f.locK, f.locV, f.fish, f.size, f.cap, f.rod, f.reel, f.line, f.lure, f.pub, r.id);
+    broadcast();
+    return {};
   });
   route('DELETE', '/api/catches/:id', (c) => {
     const user = needUser(c), r = q('SELECT * FROM catches WHERE id=?').get(c.params.id);

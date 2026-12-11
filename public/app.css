@@ -72,6 +72,7 @@ p{margin:0}
 .pill.car{background:var(--accent-soft);color:var(--accent)}
 .pill.ride{background:var(--warn-soft);color:var(--warn)}
 .pill.good{background:var(--good-soft);color:var(--good)}
+[hidden]{display:none!important}
 label.f{display:grid;gap:4px;font-size:13px;font-weight:700;color:var(--muted)}
 input[type=text],input[type=email],input[type=password],input[type=date],input[type=time],input[type=number],input[type=file],select,textarea{
   background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:8px 10px;min-height:38px;width:100%;font-weight:400;color:var(--ink)}
