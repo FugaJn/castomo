@@ -334,6 +334,16 @@ function liveDay(sp, live, off) {
 }
 const num0 = (v, f) => (v == null ? '–' : f(v));
 
+/* Moon phase box shown on the tide chart. Age in days since a known new moon (same epoch as TIDE.tideIdx). */
+function moonBox(ms) {
+  const P = 29.530588, age = (((ms - Date.UTC(2000, 0, 6, 18, 14)) / 864e5) % P + P) % P;
+  const ph = Math.floor((age / P) * 8 + 0.5) % 8, a = 2 * Math.PI * age / P, c = Math.cos(a), r = 11, rx = Math.abs(c * r).toFixed(2);
+  const waxing = age < P / 2;
+  const lit = `M12 ${12 - r} A${r} ${r} 0 0 ${waxing ? 1 : 0} 12 ${12 + r} A${rx} ${r} 0 0 ${waxing ? (c > 0 ? 0 : 1) : (c > 0 ? 1 : 0)} 12 ${12 - r} Z`;
+  const icon = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle class="m-dark" cx="12" cy="12" r="${r}"/><path class="m-lit" d="${lit}"/><circle class="m-rim" cx="12" cy="12" r="${r}"/></svg>`;
+  return `<div class="moonbox" role="note" aria-label="${esc(T('moon'))}: ${esc(T('moonPh')[ph])}">${icon}<div><small>${esc(T('moon'))}</small><b>${esc(T('moonPh')[ph])}</b><span>${esc(T('moonAge')(age.toFixed(1)))}</span></div></div>`;
+}
+
 function tideView() {
   const sp = spotOf(homeSpotId()), fresh = sp.type === 'f';
   const fc = ensureForecast(sp.id), live = fc.status === 'ok' ? fc.data : null;
@@ -417,9 +427,10 @@ function tideView() {
   }
   if (mode === 'live' && !live.weather) note += ` <span class="err">${esc(T('fcNoWx'))}</span>`;
   const top1 = weatherOnly ? `<p class="muted small" style="margin-bottom:10px">${esc(fresh ? T('noTide') : mode === 'live' ? T('fcNoTide') : '')}</p>` : '';
-  return `<section>${head}<div class="stats">${stats}</div>${top1}
-   <div class="panel chartpanel"><div class="keys">${weatherOnly ? '' : '<div class="k0">cm</div>'}<div>${esc(T('hour'))}</div><div>${esc(T('wx'))}</div><div>${esc(T('temp'))}</div><div>${esc(T('wind'))} m/s</div></div>
+  return `<section>${head}${top1}
+   <div class="panel chartpanel">${weatherOnly ? '' : moonBox(isToday ? Date.now() : dd.ms0 + 12 * 36e5)}<div class="keys">${weatherOnly ? '' : '<div class="k0">cm</div>'}<div>${esc(T('hour'))}</div><div>${esc(T('wx'))}</div><div>${esc(T('temp'))}</div><div>${esc(T('wind'))} m/s</div></div>
    <div class="scroller" id="scroller" tabindex="0" aria-label="${esc(T(weatherOnly ? 'wx' : 'tideLbl'))}"><div class="chartcol">${svg}${hrs}</div></div></div>
+   <div class="stats">${stats}</div>
    <div class="week">${week}</div><p class="sample">${note}</p></section>`;
 }
 
