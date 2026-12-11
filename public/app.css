@@ -323,6 +323,11 @@ button.histpic{cursor:pointer}
 .dot.corner{position:absolute;top:2px;right:0;margin:0}
 .bar-r{flex-wrap:nowrap;gap:4px}
 .langbtn{min-height:32px}
+select.langsel{width:auto;min-height:30px;padding:4px 8px;font-size:13px;font-weight:500;background:var(--surface)}
+.bar-r .btn.sm{white-space:nowrap}
+.bar .brand{overflow:hidden}
+.bar .brand b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:420px){.bar-r .btn.sm{padding:4px 8px}select.langsel{padding:4px 2px 4px 6px}.bar .brand img{width:30px;height:30px}.bar .brand{gap:6px}.bar .brand b{font-size:17px}.bar.out .brand b{display:none}}
 .ico{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #app{padding-bottom:84px}
 .bottomnav{position:fixed;left:0;right:0;bottom:0;z-index:15;display:flex;justify-content:center;background:var(--surface);border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom))}

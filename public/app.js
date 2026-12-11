@@ -8,6 +8,9 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem('castomo-' + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
   set(k, v) { try { localStorage.setItem('castomo-' + k, JSON.stringify(v)); } catch (_) { /* storage can be blocked */ } }
 };
+/* Interface languages. Add a block to i18n.js and a row here to add another one. */
+const LANG_OPTS = [['en', 'EN'], ['ja', '日本語'], ['vi', 'Tiếng Việt']], LANGS = LANG_OPTS.map((x) => x[0]);
+const LANG_SHORT = { en: 'EN', ja: '日本語', vi: 'VI' }; /* compact labels for the header picker */
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = (n) => String(n).padStart(2, '0');
 const fmt = (m) => { m = Math.round(m); return pad(Math.floor(m / 60) % 24) + ':' + pad(m % 60); };
@@ -16,7 +19,7 @@ const parseD = (s) => { const p = String(s).split('-').map(Number); return new D
 const todayStr = () => ymd(new Date());
 
 const S = {
-  lang: LS.get('lang', (navigator.language || '').slice(0, 2) === 'ja' ? 'ja' : 'en'),
+  lang: LANGS.includes(LS.get('lang', '')) ? LS.get('lang', '') : (LANGS.includes((navigator.language || '').slice(0, 2)) ? (navigator.language || '').slice(0, 2) : 'en'),
   theme: LS.get('theme', 'auto'),
   tab: LS.get('tab', 'tide'),
   menu: false,
@@ -36,11 +39,13 @@ const ORIG_THEME = document.documentElement.getAttribute('data-theme');
 
 /* ---------- strings ---------- */
 function T(k) {
-  let v = I[S.lang][k];
+  let v = (I[S.lang] || I.en)[k];
   if (v === undefined) v = I.en[k];
   return v === undefined ? k : v;
 }
-function errText(e) { const v = e && I[S.lang]['err_' + e.code]; return v || T('err_generic'); }
+function errText(e) { const v = e && (I[S.lang] || I.en)['err_' + e.code]; return v || T('err_generic'); }
+/* Name of a spot, prefecture, fish etc. in the current language; falls back to English (spot and prefecture names have no Vietnamese form). */
+function nm(o) { return o ? (o[S.lang] || o.en || '') : ''; }
 
 /* ---------- indexes over the loaded data ---------- */
 let U = {}, SM = {};
@@ -53,12 +58,12 @@ const myId = () => (me() ? me().id : '');
 const isAdmin = () => !!(me() && me().admin);
 const userOf = (id) => U[id] || { id: '', nick: T('deletedUser'), name: '', spot: '', style: '', target: 'any', bio: '', langs: [], fish: [], trips: 0 };
 const spotOf = (id) => SM[id] || SM.nagoya || S.spots[0] || { id, en: id, ja: id, type: 's', pref: 'aichi', mean: 100, a: 45, p: 2, p2: 3, p3: 1, active: true };
-const sName = (id) => spotOf(id)[S.lang];
+const sName = (id) => nm(spotOf(id));
 const prefObj = (id) => D.PREFS.find((p) => p.id === id);
-const prefName = (id) => { const p = prefObj(id); return p ? p[S.lang] : ''; };
-const regionName = (id) => { const r = D.REGIONS.find((x) => x.id === id); return r ? r[S.lang] : ''; };
-const fName = (k) => (D.FISH[k] || D.FISH.any)[S.lang];
-const stName = (k) => (D.STYLES[k] ? D.STYLES[k][S.lang] : T('notSet'));
+const prefName = (id) => { const p = prefObj(id); return p ? nm(p) : ''; };
+const regionName = (id) => { const r = D.REGIONS.find((x) => x.id === id); return r ? nm(r) : ''; };
+const fName = (k) => nm((D.FISH[k] || D.FISH.any));
+const stName = (k) => (D.STYLES[k] ? nm(D.STYLES[k]) : T('notSet'));
 const spotTag = (s) => (s.type === 'f' ? ' · ' + T('tagFresh') : s.type === 'b' ? ' · ' + T('tagBrackish') : '');
 const homeSpotId = () => { const id = me() ? me().spot : S.homeSpot; return SM[id] ? id : 'nagoya'; };
 const myPref = () => spotOf(homeSpotId()).pref;
@@ -70,7 +75,7 @@ const av = (u, cls) => (u.avatar ? `<span class="av ${cls || ''}"><img src="${es
 const profLink = (u) => (u.id ? `<button class="linkbtn" data-act="profile" data-u="${esc(u.id)}">${esc(u.nick)}</button>` : `<span class="muted">${esc(u.nick)}</span>`);
 function dateStr(d, long) {
   const o = long ? { weekday: 'short', month: 'short', day: 'numeric' } : { weekday: 'short', month: 'numeric', day: 'numeric' };
-  try { return new Intl.DateTimeFormat(S.lang === 'ja' ? 'ja-JP' : 'en-GB', o).format(d); } catch (_) { return d.toDateString(); }
+  try { return new Intl.DateTimeFormat(S.lang === 'ja' ? 'ja-JP' : S.lang === 'vi' ? 'vi-VN' : 'en-GB', o).format(d); } catch (_) { return d.toDateString(); }
 }
 function timeStr(iso) {
   const d = new Date(iso); if (isNaN(d)) return '';
@@ -198,8 +203,8 @@ function spotOpts(sel, o) {
   D.PREFS.forEach((pf) => {
     const items = S.spots.filter((s) => s.pref === pf.id && (s.active || s.id === sel) && waterOk(s, o.water, sel));
     if (!items.length) return;
-    h += `<optgroup label="${esc(pf[S.lang])}">${o.area ? `<option value="a:${pf.id}">${esc(pf[S.lang] + T('areaOnly'))}</option>` : ''}` +
-      items.map((s) => `<option value="${esc(s.id)}"${s.id === sel ? ' selected' : ''}>${esc(s[S.lang] + spotTag(s))}</option>`).join('') + '</optgroup>';
+    h += `<optgroup label="${esc(nm(pf))}">${o.area ? `<option value="a:${pf.id}">${esc(nm(pf) + T('areaOnly'))}</option>` : ''}` +
+      items.map((s) => `<option value="${esc(s.id)}"${s.id === sel ? ' selected' : ''}>${esc(nm(s) + spotTag(s))}</option>`).join('') + '</optgroup>';
   });
   if (o.custom) {
     const cs = customSpots();
@@ -210,12 +215,12 @@ function spotOpts(sel, o) {
 }
 function fishOpts(sel, noAny, anyLabel) {
   let h = anyLabel ? `<option value="all"${sel === 'all' ? ' selected' : ''}>${esc(anyLabel)}</option>` : '';
-  Object.keys(D.FISH).forEach((k) => { if (noAny && k === 'any') return; h += `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(D.FISH[k][S.lang])}</option>`; });
+  Object.keys(D.FISH).forEach((k) => { if (noAny && k === 'any') return; h += `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(nm(D.FISH[k]))}</option>`; });
   return h;
 }
 function styleOpts(sel, anyLabel) {
   let h = anyLabel ? `<option value="all"${sel === 'all' ? ' selected' : ''}>${esc(anyLabel)}</option>` : `<option value="">${esc(T('notSet'))}</option>`;
-  Object.keys(D.STYLES).forEach((k) => { h += `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(D.STYLES[k][S.lang])}</option>`; });
+  Object.keys(D.STYLES).forEach((k) => { h += `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(nm(D.STYLES[k]))}</option>`; });
   return h;
 }
 
@@ -235,10 +240,10 @@ function adminBadge() { return S.admin ? S.admin.counts.feedbackNew + (S.admin.c
 function menuBadge() { return unreadTotal() + (isAdmin() ? adminBadge() + friends().incoming.length : 0); }
 function header() {
   const m = me(), mb = menuBadge(), ur = unreadCount(), fr = m ? friends().incoming.length : 0;
-  return `<header class="bar"><button class="iconbtn" data-act="menu" aria-label="${esc(T('menuLbl'))}" aria-expanded="${!!S.menu}">${icon('menu')}${mb ? '<span class="pip" aria-hidden="true"></span>' : ''}</button>
+  return `<header class="bar${m ? '' : ' out'}"><button class="iconbtn" data-act="menu" aria-label="${esc(T('menuLbl'))}" aria-expanded="${!!S.menu}">${icon('menu')}${mb ? '<span class="pip" aria-hidden="true"></span>' : ''}</button>
   <div class="brand"><img src="/logo.png" alt="" width="34" height="34"><b>${esc(T('brand'))}</b></div><span class="grow"></span>
   <div class="bar-r">
-    <button class="btn sm langbtn" data-act="lang" data-v="${S.lang === 'en' ? 'ja' : 'en'}" aria-label="Language">${S.lang === 'en' ? '日本語' : 'EN'}</button>
+    <select id="langsel" class="langsel" aria-label="Language / 言語 / Ngôn ngữ">${LANG_OPTS.map(([v, label]) => `<option value="${v}"${S.lang === v ? ' selected' : ''}>${LANG_SHORT[v]}</option>`).join('')}</select>
     ${m ? `<button class="iconbtn" data-act="inbox" aria-label="${esc(T('inboxBtn'))}">${icon('bell')}${ur ? `<span class="dot corner" aria-label="${esc(T('unreadLbl'))}">${ur}</span>` : ''}</button>
       <button class="iconbtn avbtn" data-act="myprofile" aria-label="${esc(T('myProfile'))}">${av(m)}${fr ? '<span class="pip" aria-hidden="true"></span>' : ''}</button>`
       : `<button class="btn sm primary" data-act="login">${esc(T('logIn'))}</button><button class="btn sm" data-act="register">${esc(T('signUp'))}</button>`}
@@ -256,7 +261,7 @@ function drawer() {
     <div class="drawer-top"><div class="brand"><img src="/logo.png" alt="" width="34" height="34"><b>${esc(T('brand'))}</b></div><button class="iconbtn" data-act="menuclose" aria-label="${esc(T('closeLbl'))}">${icon('close')}</button></div>
     <nav class="mlist">${item('groups', 0)}${item('chat', unreadTotal())}${isAdmin() ? item('anglers', friends().incoming.length) + item('admin', adminBadge()) : ''}</nav>
     <div class="mset">
-      <div class="seg" role="group" aria-label="Language">${seg('lang', S.lang, [['en', 'EN'], ['ja', '日本語']])}</div>
+      <div class="seg" role="group" aria-label="Language">${seg('lang', S.lang, LANG_OPTS)}</div>
       ${m ? '' : `<div class="seg" role="group" aria-label="${esc(T('themeLbl'))}">${seg('theme', S.theme, [['auto', T('theme_auto')], ['light', T('theme_light')], ['dark', T('theme_dark')]])}</div>`}
     </div>
     <div class="mset"><button class="mitem" data-act="feedback">${esc(T('feedbackBtn'))}</button>${m ? `<button class="mitem" data-act="logout">${esc(T('logOut'))}</button>` : ''}</div>
@@ -542,7 +547,7 @@ function spotListHtml() {
     rows = all.map((s) => ({ s, d: distKm(c.lat, c.lng, s.lat, s.lng) })).sort((x, y) => x.d - y.d).slice(0, 50).map((o) => o.s);
     head = T('mapNearest');
   }
-  const list = rows.slice(0, 50).map((s) => `<button class="mrow-btn" data-act="mapsel" data-t="spot" data-id="${esc(s.id)}"><span class="swatch" style="background:${TYPE_COL[s.type]}"></span><span class="grow"><b>${esc(s[S.lang])}</b><br><span class="muted small">${esc(prefName(s.pref))}${esc(spotTag(s))}</span></span><span class="num muted small">${spotCatches(s.id).length ? '📷 ' + spotCatches(s.id).length : ''}</span></button>`).join('');
+  const list = rows.slice(0, 50).map((s) => `<button class="mrow-btn" data-act="mapsel" data-t="spot" data-id="${esc(s.id)}"><span class="swatch" style="background:${TYPE_COL[s.type]}"></span><span class="grow"><b>${esc(nm(s))}</b><br><span class="muted small">${esc(prefName(s.pref))}${esc(spotTag(s))}</span></span><span class="num muted small">${spotCatches(s.id).length ? '📷 ' + spotCatches(s.id).length : ''}</span></button>`).join('');
   return `<p class="small muted" style="margin:0 0 8px">${esc(head)}</p>${list || `<p class="muted">${esc(T('mapNone'))}</p>`}`;
 }
 function pinsListHtml() {
@@ -552,7 +557,7 @@ function pinsListHtml() {
 function spotPanel(id) {
   const s = SM[id]; if (!s) return backBtn() + `<p class="muted">${esc(T('mapNone'))}</p>`;
   const cs = spotCatches(id);
-  return `${backBtn()}<h3 style="margin:8px 0 2px">${esc(s[S.lang])}</h3><p class="muted small">${esc(s[S.lang === 'en' ? 'ja' : 'en'])} · ${esc(prefName(s.pref))}${esc(spotTag(s))}</p>
+  return `${backBtn()}<h3 style="margin:8px 0 2px">${esc(nm(s))}</h3><p class="muted small">${esc(s[S.lang === 'ja' ? 'en' : 'ja'])} · ${esc(prefName(s.pref))}${esc(spotTag(s))}</p>
    <div class="row" style="gap:8px;margin:10px 0"><button class="btn sm primary" data-act="sethome" data-id="${esc(id)}">${esc(T('setHome'))}</button><button class="btn sm" data-act="newcatch">${esc(T('shareCatch'))}</button></div>
    <b class="small muted">${esc(T('catchesHere')(cs.length))}</b>${cs.length ? thumbs(cs) : `<p class="muted small">${esc(T('noCatchesHere'))}</p>`}`;
 }
@@ -589,7 +594,7 @@ const OF_ATTR = '<a href="https://openfreemap.org" target="_blank" rel="noopener
 function mapBase() { let b = null; try { b = localStorage.getItem('castomo.base'); } catch (e) { /* storage blocked */ } return BASES.includes(b) ? b : 'openfree'; }
 function applyMapLang() {
   const gl = M.gl; if (!gl || !M.glOk) return;
-  const expr = S.lang === 'ja' ? ['coalesce', ['get', 'name:ja'], ['get', 'name']] : ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], ['get', 'name']];
+  const expr = S.lang === 'ja' ? ['coalesce', ['get', 'name:ja'], ['get', 'name']] : S.lang === 'vi' ? ['coalesce', ['get', 'name:vi'], ['get', 'name:en'], ['get', 'name:latin'], ['get', 'name']] : ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], ['get', 'name']];
   try {
     (gl.getStyle().layers || []).forEach((l) => {
       const tf = l.layout && l.layout['text-field'];
@@ -642,7 +647,7 @@ function syncMarkers() {
   const arr = mapSpots().map((s) => {
     const m = L.circleMarker([s.lat, s.lng], { radius: 7, weight: 2, color: '#fff', fillColor: TYPE_COL[s.type], fillOpacity: 0.95, bubblingMouseEvents: false });
     m.on('click', () => { S.mapSel = { t: 'spot', id: s.id }; render(); });
-    m.bindTooltip(esc(s[S.lang]));
+    m.bindTooltip(esc(nm(s)));
     return m;
   });
   M.cluster.addLayers(arr);
@@ -911,7 +916,7 @@ function adminView() {
     body = `<div class="stats">${tile('st_users', c.users)}${tile('st_new7', c.newUsers7d)}${tile('st_posts', c.posts)}${tile('st_catches', c.catches)}${tile('st_groups', c.groups)}${tile('st_msgs', c.messages)}${tile('st_spots', c.spots)}${tile('st_newspots', c.candidatesReady)}${tile('st_reports', c.reportsOpen)}${tile('st_fbnew', c.feedbackNew)}</div>
      <div class="panel pad"><b>${esc(T('adm_what'))}</b><p class="muted">${esc(T('adm_whatBody'))}</p><div class="row"><button class="btn primary" data-act="admintab" data-v="spots">${esc(T('adm_spots'))}</button><button class="btn" data-act="admintab" data-v="feedback">${esc(T('adm_feedback'))}</button></div></div>`;
   } else if (S.adminTab === 'spots') {
-    const pref = `<option value="all">${esc(T('allPrefs'))}</option>` + D.PREFS.map((p) => `<option value="${p.id}"${S.spotPref === p.id ? ' selected' : ''}>${esc(p[S.lang])}</option>`).join('');
+    const pref = `<option value="all">${esc(T('allPrefs'))}</option>` + D.PREFS.map((p) => `<option value="${p.id}"${S.spotPref === p.id ? ' selected' : ''}>${esc(nm(p))}</option>`).join('');
     body = `<div class="boardbar"><div class="filters"><input type="text" id="aspq" value="${esc(S.spotQ)}" placeholder="${esc(T('searchSpots'))}" aria-label="${esc(T('searchSpots'))}" autocomplete="off"><select id="aspp" aria-label="${esc(T('prefLbl'))}">${pref}</select><span></span></div><span class="row" style="gap:8px">${me() && me().owner ? `${S.imp && S.imp.state === 'running' ? `<span class="small muted" role="status">${esc(T('importProgress')(S.imp.done, S.imp.total, S.imp.added, S.imp.current))}</span>` : ''}<button class="btn" data-act="importosm"${S.imp && S.imp.state === 'running' ? ' disabled' : ''}>${esc(T('importOsm'))}</button>` : ''}<button class="btn primary" data-act="addspot">+ ${esc(T('addSpot'))}</button></span></div><p class="muted small" style="margin-bottom:10px">${esc(T('spotsNote'))} ${esc(T('importNote'))}</p><div id="aspots">${spotTable()}</div>`;
   } else if (S.adminTab === 'reports') body = reportsList();
   else if (S.adminTab === 'newspots') body = candidatesList();
@@ -1007,7 +1012,7 @@ function postSheet() {
 }
 function catchSheet() {
   return sheetWrap(`<h2>${esc(T('shareCatch'))}</h2><form data-form="catch" style="display:grid;gap:12px">
-   <label class="f">${esc(T('photoLbl'))}<input type="file" id="c-file" accept="image/*"><span class="hint">${esc(T('photoHint'))}</span></label><img class="prev" id="c-prev" alt="" hidden><p class="small muted" id="c-gps"${S.gps ? '' : ' hidden'}>📍 ${esc(S.gps ? (spotAt(S.gps) ? T('gpsAtSpot')(spotAt(S.gps)[S.lang]) : T('gpsNote')) : '')}</p>
+   <label class="f">${esc(T('photoLbl'))}<input type="file" id="c-file" accept="image/*"><span class="hint">${esc(T('photoHint'))}</span></label><img class="prev" id="c-prev" alt="" hidden><p class="small muted" id="c-gps"${S.gps ? '' : ' hidden'}>📍 ${esc(S.gps ? (spotAt(S.gps) ? T('gpsAtSpot')(nm(spotAt(S.gps))) : T('gpsNote')) : '')}</p>
    <div class="two"><label class="f">${esc(T('species'))}<select id="c-fish">${fishOpts('seabass', true)}</select></label><label class="f">${esc(T('size'))}<input type="number" id="c-size" min="1" max="300"></label></div>
    <div class="two"><label class="f">${esc(T('caught'))}<input type="date" id="c-date" required max="${todayStr()}" value="${S.shotDate && S.shotDate <= todayStr() ? S.shotDate : todayStr()}"></label><label class="f">${esc(T('locLbl'))}<select id="c-loc">${spotOpts(homeSpotId(), { custom: true, area: true })}</select></label></div>
    <label class="f" id="c-customwrap" hidden>${esc(T('customName'))}<input type="text" id="c-custom" maxlength="40"></label><p class="small muted" id="c-datenote"${S.shotDate ? '' : ' hidden'}>🕒 ${esc(T('dateFromPhoto'))}</p><p class="small muted">${esc(T('locNote'))}</p>
@@ -1030,7 +1035,7 @@ function joinSheet() {
 }
 function spotSheet() {
   const s = S.sheet.id ? S.admin.spots.find((x) => x.id === S.sheet.id) : null;
-  const pref = D.PREFS.map((p) => `<option value="${p.id}"${s && s.pref === p.id ? ' selected' : ''}>${esc(p[S.lang])}</option>`).join('');
+  const pref = D.PREFS.map((p) => `<option value="${p.id}"${s && s.pref === p.id ? ' selected' : ''}>${esc(nm(p))}</option>`).join('');
   const type = ['s', 'b', 'f'].map((t) => `<option value="${t}"${s && s.type === t ? ' selected' : ''}>${esc(T('type_' + t))}</option>`).join('');
   return sheetWrap(`<h2>${esc(s ? T('editSpot') : T('addSpot'))}</h2><form data-form="spot" data-id="${s ? esc(s.id) : ''}" style="display:grid;gap:12px">
    <div class="two"><label class="f">${esc(T('nameEn'))}<input type="text" id="s-en" required minlength="2" maxlength="60" value="${s ? esc(s.en) : ''}"></label><label class="f">${esc(T('nameJa'))}<input type="text" id="s-ja" required maxlength="60" value="${s ? esc(s.ja) : ''}"></label></div>
@@ -1049,10 +1054,10 @@ function reportSheet() {
 }
 function candidatesList() {
   const list = S.admin.candidates || [];
-  const prefOpts = (sel) => D.PREFS.map((p) => `<option value="${p.id}"${sel === p.id ? ' selected' : ''}>${esc(p[S.lang])}</option>`).join('');
+  const prefOpts = (sel) => D.PREFS.map((p) => `<option value="${p.id}"${sel === p.id ? ' selected' : ''}>${esc(nm(p))}</option>`).join('');
   const cards = list.map((c) => `<article class="panel fbcard">
     <div class="row" style="gap:8px;justify-content:space-between"><span class="row" style="gap:8px"><span class="pill ride">${esc(T('ns_count')(c.n, c.anglers))}</span><span class="pill">${esc(T('ns_adminOnly'))}</span></span><span class="muted small num">${esc(timeStr(c.last))}</span></div>
-    <div class="small muted">${c.near ? esc(T('ns_near')(c.near[S.lang], c.near.km)) + ' · ' : ''}<span class="num">${c.lat}, ${c.lng}</span> · <a href="https://www.google.com/maps?q=${c.lat},${c.lng}" target="_blank" rel="noopener">${esc(T('ns_openMap'))}</a></div>
+    <div class="small muted">${c.near ? esc(T('ns_near')(nm(c.near), c.near.km)) + ' · ' : ''}<span class="num">${c.lat}, ${c.lng}</span> · <a href="https://www.google.com/maps?q=${c.lat},${c.lng}" target="_blank" rel="noopener">${esc(T('ns_openMap'))}</a></div>
     ${c.photos.length ? `<div class="thumbs">${c.photos.map((u) => `<span class="thumb"><img src="${esc(u)}" alt="" loading="lazy"></span>`).join('')}</div>` : ''}
     <div class="two"><label class="f">${esc(T('ns_nameEn'))}<input type="text" id="ns-en-${esc(c.id)}" maxlength="60"></label><label class="f">${esc(T('ns_nameJa'))}<input type="text" id="ns-ja-${esc(c.id)}" maxlength="60"></label></div>
     <div class="two"><label class="f">${esc(T('typeLbl'))}<select id="ns-type-${esc(c.id)}">${['s', 'b', 'f'].map((t) => `<option value="${t}"${c.type === t ? ' selected' : ''}>${esc(T('type_' + t))}</option>`).join('')}</select></label><label class="f">${esc(T('prefLbl'))}<select id="ns-pref-${esc(c.id)}">${prefOpts(c.pref)}</select></label></div>
@@ -1243,7 +1248,7 @@ function resizeImage(file) {
 /* ---------- actions (clicks) ---------- */
 const find = (list, id) => (list || []).find((x) => x.id === id);
 const A = {
-  lang(el) { S.lang = el.dataset.v; LS.set('lang', S.lang); },
+  lang(el) { if (LANGS.includes(el.dataset.v)) { S.lang = el.dataset.v; LS.set('lang', S.lang); } },
   theme(el) { S.theme = el.dataset.v; LS.set('theme', S.theme); },
   menu() { S.menu = !S.menu; },
   menuclose() { S.menu = false; },
@@ -1347,7 +1352,8 @@ document.addEventListener('change', (e) => {
   if (id === 'spot') {
     S.homeSpot = t.value; LS.set('spot', t.value);
     if (me()) { api('PATCH', '/api/me', { spot: t.value }).then(() => load()).catch(fail); } render();
-  } else if (id === 'sort') { S.sort = t.value; render(); }
+  } else if (id === 'langsel') { if (LANGS.includes(t.value)) { S.lang = t.value; LS.set('lang', S.lang); } render(); }
+  else if (id === 'sort') { S.sort = t.value; render(); }
   else if (id === 'csort') { S.cSort = t.value; render(); }
   else if (id === 'sf') { S.sf = t.value; render(); }
   else if (id === 'fs') { S.fs = t.value; render(); }
@@ -1369,7 +1375,7 @@ document.addEventListener('change', (e) => {
         if (dn) dn.hidden = !x.date;
         const sp = spotAt(x.gps);
         if (sp && lc && [...lc.options].some((o) => o.value === sp.id)) { lc.value = sp.id; customWrap('c-customwrap', 'c-custom')({ target: lc }); }
-        if (gn) { gn.hidden = !x.gps; gn.textContent = '📍 ' + (x.gps ? (sp ? T('gpsAtSpot')(sp[S.lang]) : T('gpsNote')) : ''); }
+        if (gn) { gn.hidden = !x.gps; gn.textContent = '📍 ' + (x.gps ? (sp ? T('gpsAtSpot')(nm(sp)) : T('gpsNote')) : ''); }
       });
     }
     if (f) resizeImage(f).then((url) => { S.photo = url; if (url && pv) { pv.src = url; pv.hidden = false; } else if (!url) toast(T('err_invalid_photo'), 'bad'); });
