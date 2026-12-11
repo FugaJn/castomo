@@ -69,6 +69,7 @@ en: {
   account: 'Your profile', aboutYou: 'About you (optional)', pwChange: 'Change password', pwCurrent: 'Current password', pwNew: 'New password', pwSave: 'Change password', pwChanged: 'Password changed.',
   claimTitle: 'Claim owner access', claimBody: 'No owner exists yet. Enter the setup code from the server settings to become the owner of this site.', claimBtn: 'Claim', claimed: 'You are now the owner.',
   dangerZone: 'Delete account', deleteBody: 'This permanently deletes your account, posts, catches and messages. Enter your password to confirm.', deleteAccount: 'Delete my account', ownerNoDelete: 'Owner accounts cannot be deleted here. Hand ownership over first.',
+  editCatch: 'Edit catch', photoFixed: 'The photo cannot be changed. To use a different photo, delete this catch and post it again.',
   saved: 'Saved.', cancel: 'Cancel', save: 'Save', close: 'Close',
   /* feedback */
   feedbackTitle: 'Send feedback', feedbackLead: 'Found a bug or have an idea? Tell the admin. You will see their reply here.', kindLbl: 'Type',
@@ -196,6 +197,7 @@ ja: {
   account: 'プロフィール', aboutYou: '自己紹介(任意)', pwChange: 'パスワードを変更', pwCurrent: '現在のパスワード', pwNew: '新しいパスワード', pwSave: 'パスワードを変更', pwChanged: 'パスワードを変更しました。',
   claimTitle: 'オーナー権限を取得', claimBody: 'まだオーナーがいません。サーバー設定のセットアップコードを入力すると、このサイトのオーナーになれます。', claimBtn: '取得する', claimed: 'オーナーになりました。',
   dangerZone: 'アカウントを削除', deleteBody: 'アカウント、投稿、釣果、メッセージが完全に削除されます。確認のためパスワードを入力してください。', deleteAccount: 'アカウントを削除する', ownerNoDelete: 'オーナーのアカウントはここでは削除できません。先にオーナー権限を移してください。',
+  editCatch: '釣果を編集', photoFixed: '写真は変更できません。別の写真にしたい場合は、この釣果を削除してもう一度投稿してください。',
   saved: '保存しました。', cancel: 'キャンセル', save: '保存', close: '閉じる',
   feedbackTitle: 'ご意見・不具合の報告', feedbackLead: '不具合やアイデアがあれば管理者に送ってください。返信はここに表示されます。', kindLbl: '種類',
   fbk_bug: '不具合', fbk_idea: 'アイデア', fbk_other: 'その他', feedbackText: '何が起きましたか?どんな機能がほしいですか?', feedbackPh: '数行で書いてください。不具合の場合は、何を押して、どうなる想定だったかも教えてください。',
@@ -327,6 +329,7 @@ vi: {
   account: 'Hồ sơ của bạn', aboutYou: 'Giới thiệu bản thân (không bắt buộc)', pwChange: 'Đổi mật khẩu', pwCurrent: 'Mật khẩu hiện tại', pwNew: 'Mật khẩu mới', pwSave: 'Đổi mật khẩu', pwChanged: 'Đã đổi mật khẩu.',
   claimTitle: 'Nhận quyền chủ sở hữu', claimBody: 'Trang này chưa có chủ sở hữu. Nhập mã thiết lập trong cài đặt máy chủ để trở thành chủ sở hữu.', claimBtn: 'Nhận quyền', claimed: 'Bạn hiện là chủ sở hữu.',
   dangerZone: 'Xóa tài khoản', deleteBody: 'Thao tác này sẽ xóa vĩnh viễn tài khoản, bài đăng, mẻ câu và tin nhắn của bạn. Nhập mật khẩu để xác nhận.', deleteAccount: 'Xóa tài khoản của tôi', ownerNoDelete: 'Không thể xóa tài khoản chủ sở hữu tại đây. Hãy chuyển quyền sở hữu trước.',
+  editCatch: 'Sửa mẻ câu', photoFixed: 'Không thể thay đổi ảnh. Nếu muốn dùng ảnh khác, hãy xóa mẻ câu này và đăng lại.',
   saved: 'Đã lưu.', cancel: 'Hủy', save: 'Lưu', close: 'Đóng',
   /* feedback */
   feedbackTitle: 'Gửi góp ý', feedbackLead: 'Bạn phát hiện lỗi hoặc có ý tưởng? Hãy báo cho quản trị viên. Bạn sẽ thấy câu trả lời tại đây.', kindLbl: 'Loại',

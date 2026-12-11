@@ -479,3 +479,22 @@ test('profile: avatar upload/replace/remove and own history', async () => {
   assert.ok(h.body.items.every((x) => x.k === 'post' || x.k === 'catch'));
   assert.equal((await fetch(base + '/api/me/history')).status, 401);
 });
+
+test('catch owner can edit everything except the photo; others cannot', async () => {
+  const day = new Date().toISOString().slice(0, 10);
+  const photo = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDNooor1zwz/9k=';
+  const cat = await alice('POST', '/api/catches', { fish: 'aji', date: day, size: 10, loc: { k: 'spot', v: 'nagoya' }, cap: 'first', photo, tackle: { rod: 'old rod' } });
+  assert.equal(cat.status, 200, JSON.stringify(cat.body));
+  const before = (await alice('GET', '/api/state')).body.catches.find((x) => x.id === cat.body.id);
+  const edit = { fish: 'seabass', date: day, size: 55, loc: { k: 'custom', v: 'Secret jetty' }, cap: 'edited', tackle: { rod: 'new rod', lure: 'minnow', pub: true }, photo: 'ignored' };
+  assert.equal((await bob('PATCH', '/api/catches/' + cat.body.id, edit)).status, 403, 'not the owner');
+  assert.equal((await client()('PATCH', '/api/catches/' + cat.body.id, edit)).status, 401);
+  assert.equal((await alice('PATCH', '/api/catches/' + cat.body.id, { ...edit, loc: { k: 'spot', v: 'no-such-spot' } })).status, 400);
+  const ok = await alice('PATCH', '/api/catches/' + cat.body.id, edit);
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  const after = (await bob('GET', '/api/state')).body.catches.find((x) => x.id === cat.body.id);
+  assert.equal(after.fish, 'seabass'); assert.equal(after.size, 55); assert.equal(after.cap, 'edited');
+  assert.deepEqual(after.loc, { k: 'custom', v: 'Secret jetty' });
+  assert.equal(after.tackle.rod, 'new rod'); assert.equal(after.tackle.pub, true);
+  assert.equal(after.photo, before.photo, 'photo unchanged');
+});

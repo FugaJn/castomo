@@ -514,7 +514,7 @@ function catchCard(x, detail) {
    ${c.cap ? `<p>${esc(c.cap)}</p>` : ''}${tackle}
    <div class="actions"><button class="like" data-act="like" data-c="${c.id}" aria-pressed="${liked}" aria-label="${esc(T('likeLbl'))}">${heart}<span class="num">${c.likes.length}</span></button>
    ${detail === true ? `<b class="small">${esc(T('commentsN')(c.comments.length))}</b>` : `<button class="btn sm" data-act="togglec" data-c="${c.id}" aria-expanded="${open}">${esc(T('commentsN')(c.comments.length))}</button>`}
-   ${!mine && !isAdmin() ? reportBtn('catch', c.id) : ''}${mine ? `<button class="btn sm warn" data-act="delcatch" data-c="${c.id}">${esc(T('del'))}</button>` : isAdmin() ? `<button class="btn sm warn" data-act="delcatch" data-c="${c.id}" data-admin="1">${esc(T('adminRemove'))}</button>` : ''}</div>
+   ${!mine && !isAdmin() ? reportBtn('catch', c.id) : ''}${mine ? `<button class="btn sm" data-act="editcatch" data-c="${c.id}">${esc(T('edit'))}</button><button class="btn sm warn" data-act="delcatch" data-c="${c.id}">${esc(T('del'))}</button>` : isAdmin() ? `<button class="btn sm warn" data-act="delcatch" data-c="${c.id}" data-admin="1">${esc(T('adminRemove'))}</button>` : ''}</div>
    ${open ? `<div class="comments">${cm}<form class="send" data-form="comment" data-c="${c.id}"><input type="text" id="cm-${c.id}" maxlength="200" autocomplete="off" placeholder="${esc(T('addComment'))}" aria-label="${esc(T('addComment'))}"><button class="btn primary sm" type="submit">${esc(T('postBtn'))}</button></form></div>` : ''}</div></article>`;
 }
 function catchesView() {
@@ -1022,14 +1022,25 @@ function postSheet() {
    <label class="f">${esc(T('noteLbl'))}<textarea id="p-note" maxlength="240"></textarea></label>${btnRow('closesheet', T('publish'))}</form>`);
 }
 function catchSheet() {
-  return sheetWrap(`<h2>${esc(T('shareCatch'))}</h2><form data-form="catch" style="display:grid;gap:12px">
-   <label class="f">${esc(T('photoLbl'))}<input type="file" id="c-file" accept="image/*"><span class="hint">${esc(T('photoHint'))}</span></label><img class="prev" id="c-prev" alt="" hidden><p class="small muted" id="c-gps"${S.gps ? '' : ' hidden'}>📍 ${esc(S.gps ? (spotAt(S.gps) ? T('gpsAtSpot')(nm(spotAt(S.gps))) : T('gpsNote')) : '')}</p>
-   <div class="two"><label class="f">${esc(T('species'))}<select id="c-fish">${fishOpts('seabass', true)}</select></label><label class="f">${esc(T('size'))}<input type="number" id="c-size" min="1" max="300"></label></div>
-   <div class="two"><label class="f">${esc(T('caught'))}<input type="date" id="c-date" required max="${todayStr()}" value="${S.shotDate && S.shotDate <= todayStr() ? S.shotDate : todayStr()}"></label><label class="f">${esc(T('locLbl'))}<select id="c-loc">${spotOpts(homeSpotId(), { custom: true, area: true })}</select></label></div>
-   <label class="f" id="c-customwrap" hidden>${esc(T('customName'))}<input type="text" id="c-custom" maxlength="40"></label><p class="small muted" id="c-datenote"${S.shotDate ? '' : ' hidden'}>🕒 ${esc(T('dateFromPhoto'))}</p><p class="small muted">${esc(T('locNote'))}</p>
-   <label class="f">${esc(T('caption'))}<textarea id="c-cap" maxlength="240"></textarea></label>
-   <div class="sec"><b class="small muted">${esc(T('tackleLbl'))}</b><div class="two"><label class="f">${esc(T('rod'))}<input type="text" id="c-rod" maxlength="60"></label><label class="f">${esc(T('reel'))}<input type="text" id="c-reel" maxlength="60"></label></div>
-   <div class="two"><label class="f">${esc(T('lineLbl'))}<input type="text" id="c-line" maxlength="60"></label><label class="f">${esc(T('lureLbl'))}<input type="text" id="c-lure" maxlength="60"></label></div><label class="check"><input type="checkbox" id="c-pub"> ${esc(T('shareTackle'))}</label></div>${btnRow('closesheet', T('postCatch'))}</form>`);
+  const ed = S.sheet.id ? (S.data.catches || []).find((x) => x.id === S.sheet.id) : null;
+  if (S.sheet.id && !ed) return sheetWrap(`<div class="row" style="justify-content:flex-end"><button class="btn" data-act="closesheet">${esc(T('close'))}</button></div>`);
+  const tk = (ed && ed.tackle) || {}, v = (k) => (ed ? ` value="${esc(tk[k] || '')}"` : '');
+  let locs = spotOpts(!ed ? homeSpotId() : ed.loc.k === 'spot' ? ed.loc.v : null, { custom: true, area: true });
+  if (ed && ed.loc.k === 'area') locs = locs.replace(`value="a:${esc(ed.loc.v)}"`, `value="a:${esc(ed.loc.v)}" selected`);
+  if (ed && ed.loc.k === 'custom') {
+    const cv = `value="c:${esc(ed.loc.v)}"`;
+    locs = locs.indexOf(cv) > -1 ? locs.replace(cv, cv + ' selected') : `<option ${cv} selected>${esc(ed.loc.v)}</option>` + locs;
+  }
+  const date = ed ? ed.when : S.shotDate && S.shotDate <= todayStr() ? S.shotDate : todayStr();
+  const photo = ed ? '' : `<label class="f">${esc(T('photoLbl'))}<input type="file" id="c-file" accept="image/*"><span class="hint">${esc(T('photoHint'))}</span></label><img class="prev" id="c-prev" alt="" hidden><p class="small muted" id="c-gps"${S.gps ? '' : ' hidden'}>📍 ${esc(S.gps ? (spotAt(S.gps) ? T('gpsAtSpot')(nm(spotAt(S.gps))) : T('gpsNote')) : '')}</p>`;
+  return sheetWrap(`<h2>${esc(T(ed ? 'editCatch' : 'shareCatch'))}</h2><form data-form="catch" style="display:grid;gap:12px">
+   ${ed && ed.photo ? `<img class="prev" src="${esc(ed.photo)}" alt=""><p class="small muted">${esc(T('photoFixed'))}</p>` : photo}
+   <div class="two"><label class="f">${esc(T('species'))}<select id="c-fish">${fishOpts(ed ? ed.fish : 'seabass', true)}</select></label><label class="f">${esc(T('size'))}<input type="number" id="c-size" min="1" max="300"${ed && ed.size ? ` value="${ed.size}"` : ''}></label></div>
+   <div class="two"><label class="f">${esc(T('caught'))}<input type="date" id="c-date" required max="${todayStr()}" value="${esc(date)}"></label><label class="f">${esc(T('locLbl'))}<select id="c-loc">${locs}</select></label></div>
+   <label class="f" id="c-customwrap" hidden>${esc(T('customName'))}<input type="text" id="c-custom" maxlength="40"></label><p class="small muted" id="c-datenote"${!ed && S.shotDate ? '' : ' hidden'}>🕒 ${esc(T('dateFromPhoto'))}</p><p class="small muted">${esc(T('locNote'))}</p>
+   <label class="f">${esc(T('caption'))}<textarea id="c-cap" maxlength="240">${ed ? esc(ed.cap || '') : ''}</textarea></label>
+   <div class="sec"><b class="small muted">${esc(T('tackleLbl'))}</b><div class="two"><label class="f">${esc(T('rod'))}<input type="text" id="c-rod" maxlength="60"${v('rod')}></label><label class="f">${esc(T('reel'))}<input type="text" id="c-reel" maxlength="60"${v('reel')}></label></div>
+   <div class="two"><label class="f">${esc(T('lineLbl'))}<input type="text" id="c-line" maxlength="60"${v('line')}></label><label class="f">${esc(T('lureLbl'))}<input type="text" id="c-lure" maxlength="60"${v('lure')}></label></div><label class="check"><input type="checkbox" id="c-pub"${tk.pub ? ' checked' : ''}> ${esc(T('shareTackle'))}</label></div>${btnRow('closesheet', T(ed ? 'save' : 'postCatch'))}</form>`);
 }
 function groupSheet() {
   const f = friends().accepted, users = (S.data.users || []).filter((u) => u.id !== myId()).sort((a, b) => (f.indexOf(b.id) > -1) - (f.indexOf(a.id) > -1) || a.nick.localeCompare(b.nick));
@@ -1327,6 +1338,7 @@ const A = {
   accept(el) { act(api('POST', '/api/posts/' + el.dataset.p + '/accept', { uid: el.dataset.u })); return false; },
   decline(el) { act(api('POST', '/api/posts/' + el.dataset.p + '/decline', { uid: el.dataset.u })); return false; },
   delpost(el) { if (confirm(T(el.dataset.admin ? 'confirmAdminRemove' : 'confirmCancelTrip'))) act(api('DELETE', '/api/posts/' + el.dataset.p)); return false; },
+  editcatch(el) { const v = S.sheet && S.sheet.k === 'catchview' ? S.sheet.id : null; S.photo = null; S.gps = null; S.shotDate = ''; S.sheet = { k: 'catch', id: el.dataset.c, back: v }; },
   delcatch(el) { if (confirm(T(el.dataset.admin ? 'confirmAdminRemove' : 'confirmDelete'))) act(api('DELETE', '/api/catches/' + el.dataset.c)).then(() => { if (S.sheet && S.sheet.k === 'catchview') { closeSheet(); render(); } }); return false; },
   delcomment(el) { if (confirm(T('confirmDelete'))) act(api('DELETE', '/api/comments/' + el.dataset.id)); return false; },
   like(el) { if (!needLogin()) return false; act(api('POST', '/api/catches/' + el.dataset.c + '/like')); return false; },
@@ -1475,6 +1487,12 @@ const FORMS = {
     if (v === '__new') { const n = val('c-custom').trim(); if (!n) { $('#c-custom').focus(); return; } loc = { k: 'custom', v: n }; const cs = customSpots(); if (cs.indexOf(n) < 0) { cs.push(n); LS.set('custom', cs.slice(-20)); } }
     else if (v.indexOf('a:') === 0) loc = { k: 'area', v: v.slice(2) }; else if (v.indexOf('c:') === 0) loc = { k: 'custom', v: v.slice(2) }; else loc = { k: 'spot', v };
     const size = parseInt(val('c-size'), 10);
+    const tackle = { rod: val('c-rod').trim(), reel: val('c-reel').trim(), line: val('c-line').trim(), lure: val('c-lure').trim(), pub: $('#c-pub').checked };
+    if (S.sheet && S.sheet.id) {
+      api('PATCH', '/api/catches/' + S.sheet.id, { fish: val('c-fish'), size: isNaN(size) ? 0 : size, date: val('c-date'), loc, cap: val('c-cap').trim(), tackle })
+        .then(() => { const back = S.sheet.back; closeSheet(); if (back) S.sheet = { k: 'catchview', id: back }; return load().then(() => { render(); toast(T('saved')); }); }).catch(fail);
+      return;
+    }
     if (S.photo && S.gps && !spotAt(S.gps) && !confirm(T('exactCaution'))) return;
     api('POST', '/api/catches', { photo: S.photo || '', gps: S.photo && S.gps ? S.gps : undefined, fish: val('c-fish'), size: isNaN(size) ? 0 : size, date: val('c-date'), loc, cap: val('c-cap').trim(), tackle: { rod: val('c-rod').trim(), reel: val('c-reel').trim(), line: val('c-line').trim(), lure: val('c-lure').trim(), pub: $('#c-pub').checked } })
       .then(() => { closeSheet(); S.tab = 'catches'; return load().then(() => render()); }).catch(fail);
