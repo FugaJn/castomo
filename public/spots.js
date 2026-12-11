@@ -15,7 +15,7 @@
     { id: 'kansai', en: 'Kansai', ja: '近畿' },
     { id: 'chugoku', en: 'Chugoku', ja: '中国' },
     { id: 'shikoku', en: 'Shikoku', ja: '四国' },
-    { id: 'kyushu', en: 'Kyushu & Okinawa', ja: '九州・沖縄' }
+    { id: 'kyushu', en: 'Kyushu & Okinawa', ja: '九州・沖縄', vi: 'Kyushu và Okinawa' }
   ];
   /* [prefecture id, en, ja, region, sample mean tide cm, sample amplitude cm, spots]
      spot = id|en|ja|type  (s saltwater, b brackish, f freshwater) */
@@ -78,18 +78,18 @@
     });
   });
   var FISH = {
-    any: { en: 'Anything', ja: 'なんでも' }, seabass: { en: 'Seabass', ja: 'シーバス' }, aji: { en: 'Horse mackerel', ja: 'アジ' },
-    chinu: { en: 'Black sea bream', ja: 'チヌ' }, aori: { en: 'Squid (aori-ika)', ja: 'アオリイカ' }, haze: { en: 'Goby', ja: 'ハゼ' },
-    tachi: { en: 'Hairtail', ja: 'タチウオ' }, kisu: { en: 'Sillago (kisu)', ja: 'シロギス' }, mebaru: { en: 'Rockfish (mebaru)', ja: 'メバル' },
-    hirame: { en: 'Flounder', ja: 'ヒラメ' }, blackbass: { en: 'Black bass', ja: 'ブラックバス' }, trout: { en: 'Trout', ja: 'トラウト' },
-    wakasagi: { en: 'Pond smelt (wakasagi)', ja: 'ワカサギ' }, ayu: { en: 'Sweetfish (ayu)', ja: 'アユ' }, madai: { en: 'Red sea bream', ja: 'マダイ' },
-    buri: { en: 'Yellowtail', ja: 'ブリ' }
+    any: { en: 'Anything', ja: 'なんでも', vi: 'Bất kỳ' }, seabass: { en: 'Seabass', ja: 'シーバス', vi: 'Cá vược' }, aji: { en: 'Horse mackerel', ja: 'アジ', vi: 'Cá sòng' },
+    chinu: { en: 'Black sea bream', ja: 'チヌ', vi: 'Cá tráp đen' }, aori: { en: 'Squid (aori-ika)', ja: 'アオリイカ', vi: 'Mực lá (aori-ika)' }, haze: { en: 'Goby', ja: 'ハゼ', vi: 'Cá bống' },
+    tachi: { en: 'Hairtail', ja: 'タチウオ', vi: 'Cá hố' }, kisu: { en: 'Sillago (kisu)', ja: 'シロギス', vi: 'Cá đục (kisu)' }, mebaru: { en: 'Rockfish (mebaru)', ja: 'メバル', vi: 'Cá mú đá (mebaru)' },
+    hirame: { en: 'Flounder', ja: 'ヒラメ', vi: 'Cá bơn' }, blackbass: { en: 'Black bass', ja: 'ブラックバス', vi: 'Cá vược đen (black bass)' }, trout: { en: 'Trout', ja: 'トラウト', vi: 'Cá hồi suối' },
+    wakasagi: { en: 'Pond smelt (wakasagi)', ja: 'ワカサギ', vi: 'Cá ốt ao (wakasagi)' }, ayu: { en: 'Sweetfish (ayu)', ja: 'アユ', vi: 'Cá ayu' }, madai: { en: 'Red sea bream', ja: 'マダイ', vi: 'Cá tráp đỏ' },
+    buri: { en: 'Yellowtail', ja: 'ブリ', vi: 'Cá cam (buri)' }
   };
   var STYLES = {
-    lure: { en: 'Lure casting', ja: 'ルアー' }, bait: { en: 'Bait fishing', ja: 'エサ釣り' }, sabiki: { en: 'Sabiki', ja: 'サビキ' },
-    eging: { en: 'Eging', ja: 'エギング' }, float: { en: 'Float fishing', ja: 'ウキ釣り' }, jigging: { en: 'Jigging', ja: 'ジギング' },
-    fly: { en: 'Fly fishing', ja: 'フライ' }, boat: { en: 'Boat fishing', ja: '船釣り' }, tomo: { en: 'Ayu tomozuri', ja: '友釣り' },
-    tenkara: { en: 'Tenkara', ja: 'テンカラ' }
+    lure: { en: 'Lure casting', ja: 'ルアー', vi: 'Câu lure' }, bait: { en: 'Bait fishing', ja: 'エサ釣り', vi: 'Câu mồi' }, sabiki: { en: 'Sabiki', ja: 'サビキ', vi: 'Câu sabiki (chùm lưỡi)' },
+    eging: { en: 'Eging', ja: 'エギング', vi: 'Câu mực bằng mồi giả (eging)' }, float: { en: 'Float fishing', ja: 'ウキ釣り', vi: 'Câu phao' }, jigging: { en: 'Jigging', ja: 'ジギング', vi: 'Câu jig' },
+    fly: { en: 'Fly fishing', ja: 'フライ', vi: 'Câu ruồi' }, boat: { en: 'Boat fishing', ja: '船釣り', vi: 'Câu thuyền' }, tomo: { en: 'Ayu tomozuri', ja: '友釣り', vi: 'Câu mồi sống cá ayu (tomozuri)' },
+    tenkara: { en: 'Tenkara', ja: 'テンカラ', vi: 'Câu tenkara' }
   };
   return { REGIONS: REGIONS, PREFS: PREFS, SPOTS: SPOTS, FISH: FISH, STYLES: STYLES, hash: hash, rng: rng };
 });

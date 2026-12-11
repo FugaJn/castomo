@@ -319,7 +319,7 @@ function createApp(opts = {}) {
     const style = b.style ? (STYLE_IDS.has(b.style) ? b.style : (() => { throw bad('invalid_style'); })()) : '';
     const target = b.target ? (FISH_IDS.has(b.target) ? b.target : (() => { throw bad('invalid_target'); })()) : 'any';
     const bio = str(b.bio, { max: 200, name: 'bio' });
-    const lang = b.lang === 'ja' ? 'ja' : 'en';
+    const lang = ['ja', 'vi'].includes(b.lang) ? b.lang : 'en';
     if (q('SELECT 1 FROM users WHERE nick=?').get(nick)) throw new HttpError(409, 'nick_taken');
     const id = rid();
     const pw = await hashPassword(b.password);
@@ -764,7 +764,7 @@ function createApp(opts = {}) {
     const text = str(b.text, { min: 5, max: 2000, name: 'text' });
     const page = str(b.page, { max: 40, name: 'page' });
     const id = rid(), now = nowISO();
-    q('INSERT INTO feedback(id,user_id,kind,text,page,lang,status,note,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id, user.id, kind, text, page, b.lang === 'ja' ? 'ja' : 'en', 'new', '', now, now);
+    q('INSERT INTO feedback(id,user_id,kind,text,page,lang,status,note,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id, user.id, kind, text, page, ['ja', 'vi'].includes(b.lang) ? b.lang : 'en', 'new', '', now, now);
     broadcast();
     return { id };
   });

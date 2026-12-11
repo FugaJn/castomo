@@ -1,6 +1,6 @@
 # Castomo / キャストモ
 
-Online community for anglers across Japan: homespot tide page, trip board with ride sharing, catches, private groups, chat, friends-first feed, EN/JP, light/dark. Includes an admin dashboard and a feedback inbox.
+Online community for anglers across Japan: homespot tide page, trip board with ride sharing, catches, private groups, chat, friends-first feed, EN/JP/VI (English, Japanese, Vietnamese), light/dark. Includes an admin dashboard and a feedback inbox.
 
 Node 22.5+ (uses the built-in `node:sqlite`). No npm install needed.
 
