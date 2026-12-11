@@ -93,7 +93,15 @@ textarea{resize:vertical;min-height:70px}
 .stat b{font-size:22px;display:block}
 .stat span{font-size:13px;color:var(--muted)}
 .stat.warn b{color:var(--warn)}
-.chartpanel{display:grid;grid-template-columns:64px minmax(0,1fr);overflow:hidden}
+.chartpanel{display:grid;grid-template-columns:64px minmax(0,1fr);overflow:hidden;position:relative;margin-bottom:14px}
+.moonbox{position:absolute;top:8px;right:8px;z-index:2;display:flex;align-items:center;gap:8px;padding:6px 10px 6px 8px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 1px 4px rgba(0,0,0,.08);pointer-events:none;line-height:1.2}
+.moonbox svg{width:26px;height:26px;flex:none}
+.moonbox .m-dark{fill:var(--surface-2)}
+.moonbox .m-lit{fill:#E9C46A}
+.moonbox .m-rim{fill:none;stroke:var(--muted);stroke-width:1}
+.moonbox small{display:block;font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.moonbox b{display:block;font-size:13px}
+.moonbox span{display:block;font-size:11px;color:var(--muted)}
 .keys{border-right:1px solid var(--line);background:var(--surface)}
 .keys div{height:34px;display:flex;align-items:center;padding-left:10px;font-size:12px;font-weight:700;color:var(--muted)}
 .keys div.k0{height:240px;align-items:flex-start;padding-top:8px}
