@@ -111,6 +111,17 @@ function createApp(opts = {}) {
   const MIN_ANGLERS = Number(process.env.CANDIDATE_MIN_ANGLERS) || 10;
   const MIN_SOLO = Number(process.env.CANDIDATE_MIN_SOLO) || 20;
   const NEAR_KM = 0.6;
+  /* A shared private pin is "popular" once this many different people have received it (friend shares and link opens both count). */
+  const PIN_SHARE_MIN = Number(process.env.PIN_SHARE_MIN) || 2;
+  function notifyAdminsPinIfReady(pinId) {
+    const p = q('SELECT id,name,share_notified_at,admin_status FROM pins WHERE id=?').get(pinId);
+    if (!p || p.share_notified_at || p.admin_status) return;
+    const n = q('SELECT COUNT(DISTINCT to_user) n FROM pin_shares WHERE pin_id=?').get(pinId).n;
+    if (n < PIN_SHARE_MIN) return;
+    const now = nowISO();
+    q('UPDATE pins SET share_notified_at=? WHERE id=?').run(now, pinId);
+    for (const a of q("SELECT id FROM users WHERE role IN ('admin','owner')").all()) q('INSERT INTO inbox(user_id,kind,body,ref_text,created_at) VALUES(?,?,?,?,?)').run(a.id, 'hot_pin', n + '|' + p.name, '', now);
+  }
   const activeSpotNear = (lat, lng, spots) => (spots || q('SELECT lat,lng FROM spots WHERE active=1 AND lat IS NOT NULL').all()).some((s) => Math.abs(s.lat - lat) < 0.02 && Math.abs(s.lng - lng) < 0.03 && kmBetween(lat, lng, s.lat, s.lng) < NEAR_KM);
   /* general location shown to everyone else: the centre of a ~5 km grid cell */
   const coarse = (v) => Math.round((Math.floor(v / 0.05) * 0.05 + 0.025) * 1000) / 1000;
@@ -295,9 +306,14 @@ function createApp(opts = {}) {
     }
     const feedback = user ? q('SELECT id,kind,text,status,note,created_at FROM feedback WHERE user_id=? ORDER BY created_at DESC LIMIT 20').all(uid) : [];
     const pins = user ? q('SELECT id,name,note,lat,lng,created_at FROM pins WHERE user_id=? ORDER BY created_at DESC').all(uid) : [];
+    const sharedWith = {};
+    if (user) for (const r of q('SELECT s.pin_id,s.to_user FROM pin_shares s JOIN pins p ON p.id=s.pin_id WHERE p.user_id=?').all(uid)) (sharedWith[r.pin_id] = sharedWith[r.pin_id] || []).push(r.to_user);
+    for (const pn of pins) pn.shared = sharedWith[pn.id] || [];
+    const sharedPins = user ? q('SELECT p.id,p.name,p.note,p.lat,p.lng,p.user_id AS by,s.created_at FROM pin_shares s JOIN pins p ON p.id=s.pin_id WHERE s.to_user=? ORDER BY s.created_at DESC').all(uid) : [];
+    const pinLinks = user ? q('SELECT token,pin_id,created_at FROM pin_links WHERE user_id=? ORDER BY created_at DESC').all(uid) : [];
     const inbox = user ? q('SELECT id,kind,body,ref_text,created_at,read_at FROM inbox WHERE user_id=? ORDER BY id DESC LIMIT 50').all(uid) : [];
     const setup = { claimable: !!user && setupCode.length >= 16 && !q("SELECT 1 FROM users WHERE role='owner'").get() };
-    return { me, users, friends, posts, catches, groups, rooms, feedback, inbox, pins, setup, spotsRev };
+    return { me, users, friends, posts, catches, groups, rooms, feedback, inbox, pins, sharedPins, pinLinks, setup, spotsRev };
   }
 
   /* ---------- routes ---------- */
@@ -761,6 +777,90 @@ function createApp(opts = {}) {
     return {};
   });
 
+  /* ---------- sharing pins ---------- */
+  const ownPin = (id, user) => { const p = q('SELECT * FROM pins WHERE id=? AND user_id=?').get(id, user.id); if (!p) throw new HttpError(404, 'not_found'); return p; };
+  /* Give a user access to a pin. Returns true when this is a new share. */
+  function sharePin(pin, toId, via) {
+    const r = q('INSERT OR IGNORE INTO pin_shares(pin_id,to_user,via,created_at) VALUES(?,?,?,?)').run(pin.id, toId, via, nowISO());
+    if (r.changes) notifyAdminsPinIfReady(pin.id);
+    return r.changes > 0;
+  }
+  route('POST', '/api/pins/:id/share', (c) => {
+    const user = needUser(c), p = ownPin(c.params.id, user);
+    limit('pshare:' + user.id, 60, 60000);
+    const to = String(c.body.to || '');
+    const f = to !== user.id && friendRow(user.id, to);
+    if (!f || f.status !== 'accepted') throw new HttpError(403, 'not_friends');
+    if (sharePin(p, to, 'friend')) q('INSERT INTO inbox(user_id,kind,body,ref_text,created_at) VALUES(?,?,?,?,?)').run(to, 'pin_shared', user.nick + '|' + p.name, '', nowISO());
+    broadcast();
+    return {};
+  });
+  route('DELETE', '/api/pins/:id/share/:uid', (c) => {
+    const user = needUser(c), p = ownPin(c.params.id, user);
+    q('DELETE FROM pin_shares WHERE pin_id=? AND to_user=?').run(p.id, c.params.uid);
+    broadcast();
+    return {};
+  });
+  /* A link for one pin ({ pin: id }) or for all of your pins at the moment it is opened ({}). */
+  route('POST', '/api/pin-links', (c) => {
+    const user = needUser(c);
+    limit('plink:' + user.id, 20, 3600000);
+    let pinId = null;
+    if (c.body.pin) pinId = ownPin(String(c.body.pin), user).id;
+    else if (!q('SELECT 1 FROM pins WHERE user_id=?').get(user.id)) throw bad('no_pins');
+    if (q('SELECT COUNT(*) n FROM pin_links WHERE user_id=?').get(user.id).n >= 30) throw bad('too_many_links');
+    const old = q('SELECT token FROM pin_links WHERE user_id=? AND pin_id IS ?').get(user.id, pinId);
+    if (old) return { token: old.token };
+    const token = crypto.randomBytes(24).toString('hex');
+    q('INSERT INTO pin_links(token,user_id,pin_id,created_at) VALUES(?,?,?,?)').run(token, user.id, pinId, nowISO());
+    broadcast();
+    return { token };
+  });
+  route('DELETE', '/api/pin-links/:token', (c) => {
+    const user = needUser(c);
+    q('DELETE FROM pin_links WHERE token=? AND user_id=?').run(c.params.token, user.id);
+    broadcast();
+    return {};
+  });
+  const linkPins = (l) => l.pin_id ? q('SELECT * FROM pins WHERE id=?').all(l.pin_id) : q('SELECT * FROM pins WHERE user_id=? ORDER BY created_at').all(l.user_id);
+  /* Preview before accepting: who shared, how many pins and their names. No coordinates yet. */
+  route('GET', '/api/pin-links/:token', (c) => {
+    const user = needUser(c);
+    limit('plinkview:' + user.id, 60, 60000);
+    const l = q('SELECT * FROM pin_links WHERE token=?').get(c.params.token);
+    if (!l) throw new HttpError(404, 'not_found');
+    const owner = q('SELECT id,nick FROM users WHERE id=?').get(l.user_id), pins = linkPins(l);
+    return { by: owner ? owner.nick : '', own: l.user_id === user.id, count: pins.length, names: pins.slice(0, 5).map((p) => p.name) };
+  });
+  route('POST', '/api/pin-links/:token/accept', (c) => {
+    const user = needUser(c);
+    limit('plinkacc:' + user.id, 30, 60000);
+    const l = q('SELECT * FROM pin_links WHERE token=?').get(c.params.token);
+    if (!l) throw new HttpError(404, 'not_found');
+    if (l.user_id === user.id) throw bad('own_link');
+    let added = 0;
+    tx(db, () => { for (const p of linkPins(l)) if (sharePin(p, user.id, 'link')) added++; });
+    broadcast();
+    return { added };
+  });
+  /* the receiver's side: drop a shared pin from your map, or keep a private copy of it */
+  route('DELETE', '/api/shared-pins/:id', (c) => {
+    const user = needUser(c);
+    q('DELETE FROM pin_shares WHERE pin_id=? AND to_user=?').run(c.params.id, user.id);
+    broadcast();
+    return {};
+  });
+  route('POST', '/api/shared-pins/:id/save', (c) => {
+    const user = needUser(c);
+    const p = q('SELECT p.* FROM pins p JOIN pin_shares s ON s.pin_id=p.id WHERE p.id=? AND s.to_user=?').get(c.params.id, user.id);
+    if (!p) throw new HttpError(404, 'not_found');
+    if (q('SELECT COUNT(*) AS n FROM pins WHERE user_id=?').get(user.id).n >= 200) throw bad('too_many_pins');
+    const id = rid();
+    q('INSERT INTO pins(id,user_id,name,note,lat,lng,created_at) VALUES(?,?,?,?,?,?,?)').run(id, user.id, p.name, p.note, p.lat, p.lng, nowISO());
+    broadcast();
+    return { id };
+  });
+
   /* ---------- inbox (messages from admins) ---------- */
   route('POST', '/api/inbox/read', (c) => {
     const user = needUser(c);
@@ -823,6 +923,12 @@ function createApp(opts = {}) {
         type: osm.classify({}, r.lat, r.lng), pref: near ? near.pref : 'aichi' };
     });
   }
+  /* Private pins that several different people have received. Only admins see this list. */
+  function hotPinList() {
+    return q(`SELECT p.id,p.name,p.note,p.lat,p.lng,p.created_at,u.nick, COUNT(DISTINCT s.to_user) n, MAX(s.created_at) last
+      FROM pins p JOIN pin_shares s ON s.pin_id=p.id JOIN users u ON u.id=p.user_id WHERE p.admin_status='' GROUP BY p.id HAVING n>=? ORDER BY n DESC, last DESC LIMIT 100`).all(PIN_SHARE_MIN)
+      .map((r) => ({ id: r.id, name: r.name, note: r.note, lat: r.lat, lng: r.lng, nick: r.nick, n: r.n, last: r.last }));
+  }
   route('GET', '/api/admin/overview', (c) => {
     needAdmin(c);
     const count = (sql) => q(sql).get().n;
@@ -836,12 +942,12 @@ function createApp(opts = {}) {
       counts: {
         users: count('SELECT COUNT(*) AS n FROM users'), posts: q('SELECT COUNT(*) AS n FROM posts WHERE date>=?').get(dayStr(0)).n,
         catches: count('SELECT COUNT(*) AS n FROM catches'), groups: count('SELECT COUNT(*) AS n FROM groups'), messages: count('SELECT COUNT(*) AS n FROM messages'),
-        spots: count('SELECT COUNT(*) AS n FROM spots WHERE active=1'), reportsOpen: count("SELECT COUNT(*) AS n FROM reports WHERE status='open'"), candidatesReady: candidateList().length, feedbackNew: count("SELECT COUNT(*) AS n FROM feedback WHERE status='new'"),
+        spots: count('SELECT COUNT(*) AS n FROM spots WHERE active=1'), reportsOpen: count("SELECT COUNT(*) AS n FROM reports WHERE status='open'"), candidatesReady: candidateList().length, hotPins: hotPinList().length, feedbackNew: count("SELECT COUNT(*) AS n FROM feedback WHERE status='new'"),
         newUsers7d: q('SELECT COUNT(*) AS n FROM users WHERE created_at>=?').get(new Date(Date.now() - 7 * 86400000).toISOString()).n
       },
       reports: q("SELECT r.*, u.nick AS rnick, h.nick AS hnick FROM reports r LEFT JOIN users u ON u.id=r.reporter LEFT JOIN users h ON h.id=r.handled_by ORDER BY (r.status='open') DESC, r.created_at DESC LIMIT 200").all()
         .map((r) => ({ id: r.id, type: r.type, target: r.target_id, reason: r.reason, note: r.note, status: r.status, created_at: r.created_at, handled_at: r.handled_at, reporter: r.rnick || '', handler: r.hnick || '', snap: JSON.parse(r.snapshot || '{}'), live: r.status === 'open' ? !!reportTarget(r.type, r.target_id) : false })),
-      candidates: candidateList(), spots, feedback,
+      candidates: candidateList(), hotPins: hotPinList(), spots, feedback,
       admins: q("SELECT id,nick,role,created_at FROM users WHERE role IN ('admin','owner') ORDER BY role DESC, created_at").all(),
       audit: q('SELECT id,actor_nick,action,target,detail,created_at FROM audit_log ORDER BY id DESC LIMIT 60').all()
     };
@@ -884,6 +990,29 @@ function createApp(opts = {}) {
     } else if (b.action === 'reject') {
       q("UPDATE candidates SET status='rejected', handled_by=?, handled_at=? WHERE id=?").run(user.id, nowISO(), cand.id);
       audit(user, 'candidate.reject', cand.id, '');
+    } else throw bad('invalid_action');
+    broadcast();
+    return {};
+  });
+
+  /* Review of a popular shared pin: publish it as a public spot (with names the admin edits), or dismiss it. */
+  route('POST', '/api/admin/pins/:id', (c) => {
+    const user = needAdmin(c), b = c.body;
+    limit('w:' + user.id, 120, 60000);
+    const p = q('SELECT * FROM pins WHERE id=?').get(c.params.id);
+    if (!p) throw new HttpError(404, 'not_found');
+    if (p.admin_status) throw new HttpError(409, 'already_handled');
+    if (b.action === 'publish') {
+      const spotId = tx(db, () => {
+        const id = createSpot(user, { en: b.en, ja: b.ja, type: b.type, pref: b.pref, lat: b.lat != null ? b.lat : p.lat, lng: b.lng != null ? b.lng : p.lng });
+        q("UPDATE pins SET admin_status='published', spot_id=? WHERE id=?").run(id, p.id);
+        q('INSERT INTO inbox(user_id,kind,body,ref_text,created_at) VALUES(?,?,?,?,?)').run(p.user_id, 'pin_public', String(b.en).trim(), p.name.slice(0, 200), nowISO());
+        return id;
+      });
+      audit(user, 'pin.publish', p.id, spotId);
+    } else if (b.action === 'dismiss') {
+      q("UPDATE pins SET admin_status='dismissed' WHERE id=?").run(p.id);
+      audit(user, 'pin.dismiss', p.id, '');
     } else throw bad('invalid_action');
     broadcast();
     return {};

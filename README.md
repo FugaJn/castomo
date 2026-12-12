@@ -37,6 +37,10 @@ Other CLI: `node admin.js list`, `node admin.js revoke <nickname>`. Every admin 
 
 Any signed-in user can send a Bug / Idea / Other message (Feedback button). Admins see them in Admin > Feedback, set a status and write a reply. Saving a reply also sends it to that user's Inbox (header button, with an unread badge) labelled "Message from a Castomo admin". Editing the reply text sends a new message; changing only the status does not.
 
+## Sharing private pins
+
+Users can send a pin to an accepted friend, or create a link (`/?pins=TOKEN`) for one pin or for all of their pins as they are when the link is opened. Whoever opens a link sees a preview and must accept before anything is added. Receivers can save a private copy or remove it. When a pin has been received by `PIN_SHARE_MIN` (default 2) different people, admins get an inbox note and the pin appears in Admin > Shared spots, where an admin can edit the English/Japanese names and make it a public spot (the owner is told), or ignore it. The share dialog tells users that admins may review widely shared spots.
+
 ## Map
 
 - **Map tab:** every active spot is pinned (clustered when zoomed out), coloured by saltwater / brackish / freshwater. Search by name or prefecture, filter by water type, tap a pin or list item to see the spot and the catches posted there. Tap a photo for full details with likes and comments.

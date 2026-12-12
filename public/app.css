@@ -305,6 +305,7 @@ footer{margin-top:28px;font-size:13px;color:var(--muted)}
   .mapside{max-height:none}
   .mapslot{height:58vh}
 }
+.mypin.shared,.swatch.star.shared{background:#1F8A70}
 .candpin{background:var(--warn);color:#fff;border:2px solid #fff;border-radius:50%;display:grid;place-items:center;font-size:15px;font-weight:700;box-shadow:0 1px 4px rgba(0,0,0,.45)}
 .av img{width:100%;height:100%;object-fit:cover;border-radius:50%;display:block}
 .av.xl{width:84px;height:84px;font-size:32px}

@@ -125,6 +125,7 @@ function load(push) {
       if (!S.loaded) { S.loaded = true; if (S.tab === 'admin' && !isAdmin()) S.tab = 'tide'; }
       if (changed || !S.rendered) { if (push && S.sheet) S.dirty = true; else render(); }
       markRead();
+      if (S.pendingLink && me() && !S.sheet) openPendingLink();
     });
   }).catch(() => { if (!S.loaded) { S.loadError = true; render(); } })
     .then(() => { loading = false; if (again) { const p = againPush; again = false; againPush = false; load(p); } });
@@ -236,7 +237,7 @@ const ICONS = {
 };
 const icon = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 const NAV = ['tide', 'map', 'board', 'catches'];
-function adminBadge() { return S.admin ? S.admin.counts.feedbackNew + (S.admin.counts.reportsOpen || 0) + (S.admin.counts.candidatesReady || 0) : 0; }
+function adminBadge() { return S.admin ? S.admin.counts.feedbackNew + (S.admin.counts.reportsOpen || 0) + (S.admin.counts.candidatesReady || 0) + (S.admin.counts.hotPins || 0) : 0; }
 function menuBadge() { return unreadTotal() + (isAdmin() ? adminBadge() + friends().incoming.length : 0); }
 function header() {
   const m = me(), mb = menuBadge(), ur = unreadCount(), fr = m ? friends().incoming.length : 0;
@@ -561,9 +562,17 @@ function spotListHtml() {
   const list = rows.slice(0, 50).map((s) => `<button class="mrow-btn" data-act="mapsel" data-t="spot" data-id="${esc(s.id)}"><span class="swatch" style="background:${TYPE_COL[s.type]}"></span><span class="grow"><b>${esc(nm(s))}</b><br><span class="muted small">${esc(prefName(s.pref))}${esc(spotTag(s))}</span></span><span class="num muted small">${spotCatches(s.id).length ? '📷 ' + spotCatches(s.id).length : ''}</span></button>`).join('');
   return `<p class="small muted" style="margin:0 0 8px">${esc(head)}</p>${list || `<p class="muted">${esc(T('mapNone'))}</p>`}`;
 }
+const mySharedPins = () => (S.data && S.data.sharedPins) || [];
 function pinsListHtml() {
-  const pins = myPins();
-  return `<div class="sec"><b class="small muted">${esc(T('mapMyPins'))}</b>${pins.length ? pins.map((p) => `<button class="mrow-btn" data-act="mapsel" data-t="pin" data-id="${esc(p.id)}"><span class="swatch star">★</span><span class="grow"><b>${esc(p.name)}</b></span></button>`).join('') : `<p class="muted small">${esc(me() ? T('mapNoPins') : T('mapPinsLogin'))}</p>`}</div>`;
+  const pins = myPins(), sp = mySharedPins();
+  const shared = sp.length ? `<div class="sec"><b class="small muted">${esc(T('sharedWithMe'))}</b>${sp.map((p) => `<button class="mrow-btn" data-act="mapsel" data-t="spin" data-id="${esc(p.id)}"><span class="swatch star shared">★</span><span class="grow"><b>${esc(p.name)}</b><br><span class="muted small">${esc(T('sharedBy'))} ${esc(userOf(p.by).nick)}</span></span></button>`).join('')}</div>` : '';
+  return `<div class="sec"><div class="row" style="justify-content:space-between;gap:8px"><b class="small muted">${esc(T('mapMyPins'))}</b>${pins.length ? `<button class="linkbtn small" data-act="sharepins">${esc(T('shareAllBtn'))}</button>` : ''}</div>${pins.length ? pins.map((p) => `<button class="mrow-btn" data-act="mapsel" data-t="pin" data-id="${esc(p.id)}"><span class="swatch star">★</span><span class="grow"><b>${esc(p.name)}</b></span></button>`).join('') : `<p class="muted small">${esc(me() ? T('mapNoPins') : T('mapPinsLogin'))}</p>`}</div>${shared}`;
+}
+function sharedPinPanel(id) {
+  const pn = mySharedPins().find((x) => x.id === id); if (!pn) return backBtn() + `<p class="muted">${esc(T('mapNone'))}</p>`;
+  return `${backBtn()}<h3 style="margin:8px 0 2px">★ ${esc(pn.name)}</h3><p class="small"><span class="pill">${esc(T('sharedBy'))} ${esc(userOf(pn.by).nick)}</span> <span class="pill good">${esc(T('pinSharedPill'))}</span></p>${pn.note ? `<p style="margin:8px 0">${esc(pn.note)}</p>` : ''}
+   <p class="muted small num">${pn.lat.toFixed(5)}, ${pn.lng.toFixed(5)}</p>
+   <div class="row" style="gap:8px;margin:10px 0"><button class="btn sm primary" data-act="savespin" data-id="${esc(pn.id)}">${esc(T('pinSaveCopy'))}</button><button class="btn sm warn" data-act="rmspin" data-id="${esc(pn.id)}">${esc(T('pinRemoveShared'))}</button></div>`;
 }
 function spotPanel(id) {
   const s = SM[id]; if (!s) return backBtn() + `<p class="muted">${esc(T('mapNone'))}</p>`;
@@ -575,9 +584,9 @@ function spotPanel(id) {
 function pinPanel(id) {
   const pn = myPins().find((x) => x.id === id); if (!pn) return backBtn() + `<p class="muted">${esc(T('mapNone'))}</p>`;
   const near = pinCatches(pn);
-  return `${backBtn()}<h3 style="margin:8px 0 2px">★ ${esc(pn.name)}</h3><p class="small"><span class="pill good">${esc(T('pinPrivate'))}</span></p>${pn.note ? `<p style="margin:8px 0">${esc(pn.note)}</p>` : ''}
+  return `${backBtn()}<h3 style="margin:8px 0 2px">★ ${esc(pn.name)}</h3><p class="small"><span class="pill good">${esc((pn.shared || []).length ? T('pinSharedWith')(pn.shared.length) : T('pinPrivate'))}</span></p>${pn.note ? `<p style="margin:8px 0">${esc(pn.note)}</p>` : ''}
    <p class="muted small num">${pn.lat.toFixed(5)}, ${pn.lng.toFixed(5)}</p>
-   <div class="row" style="gap:8px;margin:10px 0"><button class="btn sm" data-act="editpin" data-id="${esc(pn.id)}">${esc(T('edit'))}</button><button class="btn sm warn" data-act="delpin" data-id="${esc(pn.id)}">${esc(T('del'))}</button></div>
+   <div class="row" style="gap:8px;margin:10px 0"><button class="btn sm primary" data-act="sharepin" data-id="${esc(pn.id)}">${esc(T('shareBtn'))}</button><button class="btn sm" data-act="editpin" data-id="${esc(pn.id)}">${esc(T('edit'))}</button><button class="btn sm warn" data-act="delpin" data-id="${esc(pn.id)}">${esc(T('del'))}</button></div>
    <b class="small muted">${esc(T('catchesNearPin')(near.length))}</b>${near.length ? thumbs(near.map((o) => o.c)) : `<p class="muted small">${esc(T('noCatchesHere'))}</p>`}`;
 }
 const backBtn = () => `<button class="linkbtn small" data-act="mapclear">‹ ${esc(T('backToList'))}</button>`;
@@ -585,6 +594,7 @@ function mapSideHtml() {
   const s = S.mapSel;
   if (s && s.t === 'spot') return spotPanel(s.id);
   if (s && s.t === 'pin') return pinPanel(s.id);
+  if (s && s.t === 'spin') return sharedPinPanel(s.id);
   return spotListHtml() + pinsListHtml();
 }
 function mapView() {
@@ -651,7 +661,7 @@ function initMap() {
   M.map.on('moveend', () => { clearTimeout(M.t); M.t = setTimeout(() => { const box = $('#mapside'); if (box && S.tab === 'map' && !S.mapSel && !S.sheet && !(document.activeElement && document.activeElement.id === 'mapq')) box.innerHTML = mapSideHtml(); }, 350); });
 }
 function syncMarkers() {
-  const sig = [S.spotsRev, S.spots.length, S.lang, S.mapWater, JSON.stringify(myPins()), (S.data.catches || []).filter((c) => c.pt).map((c) => c.id + (c.pt.exact ? 'x' : 'a')).join(), isAdmin() && S.admin && S.admin.candidates ? S.admin.candidates.map((c) => c.id + c.n).join() : ''].join('|');
+  const sig = [S.spotsRev, S.spots.length, S.lang, S.mapWater, JSON.stringify(myPins()), JSON.stringify(mySharedPins()), (S.data.catches || []).filter((c) => c.pt).map((c) => c.id + (c.pt.exact ? 'x' : 'a')).join(), isAdmin() && S.admin && S.admin.candidates ? S.admin.candidates.map((c) => c.id + c.n).join() : ''].join('|');
   if (sig === M.sig) return;
   M.sig = sig;
   M.cluster.clearLayers(); M.pinLayer.clearLayers();
@@ -678,6 +688,12 @@ function syncMarkers() {
     m.bindTooltip(esc(fName(c.fish) + ' · ' + T(c.pt.exact ? 'catchExact' : 'catchGeneral')));
     M.pinLayer.addLayer(m);
   });
+  mySharedPins().forEach((pn) => {
+    const m = L.marker([pn.lat, pn.lng], { icon: L.divIcon({ className: 'mypin shared', html: '★', iconSize: [28, 28], iconAnchor: [14, 14] }), keyboard: true, title: pn.name });
+    m.on('click', () => { S.mapSel = { t: 'spin', id: pn.id }; render(); });
+    m.bindTooltip(esc(pn.name + ' · ' + T('sharedBy') + ' ' + userOf(pn.by).nick));
+    M.pinLayer.addLayer(m);
+  });
   myPins().forEach((pn) => {
     const m = L.marker([pn.lat, pn.lng], { icon: L.divIcon({ className: 'mypin', html: '★', iconSize: [28, 28], iconAnchor: [14, 14] }), keyboard: true, title: pn.name });
     m.on('click', () => { S.mapSel = { t: 'pin', id: pn.id }; render(); });
@@ -690,6 +706,7 @@ function syncSel() {
   const s = S.mapSel; let pt = null;
   if (s && s.t === 'spot' && SM[s.id] && SM[s.id].lat != null) pt = [SM[s.id].lat, SM[s.id].lng];
   if (s && s.t === 'pin') { const pn = myPins().find((x) => x.id === s.id); if (pn) pt = [pn.lat, pn.lng]; }
+  if (s && s.t === 'spin') { const pn = mySharedPins().find((x) => x.id === s.id); if (pn) pt = [pn.lat, pn.lng]; }
   if (pt) L.circleMarker(pt, { radius: 15, weight: 3, color: '#E0412B', fill: false, interactive: false }).addTo(M.selLayer);
   if (S.mapFly && pt) { M.map.flyTo(pt, Math.max(M.map.getZoom(), 13), { duration: 0.6 }); }
   S.mapFly = false;
@@ -713,6 +730,34 @@ function pinSheet() {
    <label class="f">${esc(T('pinNote'))}<textarea id="pn-note" maxlength="300">${esc(pn ? pn.note : '')}</textarea></label>
    <div class="two"><label class="f">${esc(T('latLbl'))}<input type="number" id="pn-lat" required step="0.00001" min="20" max="46" value="${lat}"></label><label class="f">${esc(T('lngLbl'))}<input type="number" id="pn-lng" required step="0.00001" min="122" max="154" value="${lng}"></label></div>
    <p class="err" id="pn-err" role="alert"></p>${btnRow('closesheet', T('save'))}</form>`);
+}
+/* ---------- sharing pins ---------- */
+const pinLinkUrl = (t) => location.origin + '/?pins=' + t;
+function pinShareSheet() {
+  const sh = S.sheet, all = !sh.id, pn = all ? null : myPins().find((x) => x.id === sh.id);
+  if (!all && !pn) return '';
+  const link = ((S.data && S.data.pinLinks) || []).find((l) => (l.pin_id || null) === (all ? null : sh.id));
+  const fr = friends().accepted.map(userOf);
+  const people = all ? '' : `<b class="small muted">${esc(T('shareFriends'))}</b>${fr.length ? fr.map((u) => { const on = pn.shared.indexOf(u.id) > -1; return `<div class="row" style="gap:10px;justify-content:space-between;padding:6px 0">${av(u, 'sm')}<b class="grow">${esc(u.nick)}</b><button class="btn sm${on ? '' : ' primary'}" data-act="${on ? 'unsharepin' : 'sharepinto'}" data-id="${esc(pn.id)}" data-u="${esc(u.id)}">${esc(T(on ? 'shareStop' : 'shareSend'))}</button></div>`; }).join('') : `<p class="muted small">${esc(T('shareNoFriends'))}</p>`}`;
+  const linkBox = link
+    ? `<div class="row" style="gap:8px"><input type="text" id="pl-url" readonly value="${esc(pinLinkUrl(link.token))}" style="flex:1;min-width:0" aria-label="${esc(T('shareLinkHead'))}"><button class="btn sm primary" data-act="copylink" data-t="${esc(link.token)}">${esc(T('shareCopy'))}</button></div><div class="row" style="justify-content:flex-end"><button class="linkbtn small" data-act="revokelink" data-t="${esc(link.token)}">${esc(T('shareRevoke'))}</button></div>`
+    : `<button class="btn" data-act="makelink" data-id="${all ? '' : esc(pn.id)}">${esc(T('shareMakeLink'))}</button>`;
+  return sheetWrap(`<h2>${esc(all ? T('shareAllTitle') : T('shareTitle') + ': ' + pn.name)}</h2>
+   ${people}<div style="margin-top:14px;display:grid;gap:8px"><b class="small muted">${esc(T('shareLinkHead'))}</b>${linkBox}<p class="small muted">${esc(T(all ? 'shareAllNote' : 'shareLinkNote'))}</p></div>
+   <p class="small muted" style="margin-top:10px">${esc(T('shareAdminNote'))}</p>
+   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="closesheet">${esc(T('close'))}</button></div>`);
+}
+function pinLinkSheet() {
+  const sh = S.sheet, pv = sh.prev;
+  return sheetWrap(`<h2>★ ${esc(T('linkTitle'))}</h2><p>${esc(T('linkOffer')(pv.by, pv.count))}</p>
+   ${pv.names.length ? `<ul class="small">${pv.names.map((n) => `<li>${esc(n)}</li>`).join('')}${pv.count > pv.names.length ? `<li class="muted">…</li>` : ''}</ul>` : ''}
+   <p class="small muted">${esc(T('linkNote'))}</p>
+   <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" data-act="closesheet">${esc(T('linkDecline'))}</button><button class="btn primary" data-act="acceptlink" data-t="${esc(sh.token)}">${esc(T('linkAdd'))}</button></div>`);
+}
+/* A shared link was opened (?pins=...). Ask first; nothing is added until the person accepts. */
+function openPendingLink() {
+  const t = S.pendingLink; S.pendingLink = null; if (!t) return;
+  api('GET', '/api/pin-links/' + t).then((pv) => { if (pv.own) { toast(T('linkOwn')); return; } S.sheet = { k: 'pinlink', token: t, prev: pv }; render(); }).catch(() => toast(T('linkBad'), 'bad'));
 }
 function catchViewSheet() {
   const c = (S.data.catches || []).find((x) => x.id === S.sheet.id);
@@ -919,18 +964,19 @@ function adminView() {
   if (!isAdmin()) return `<div class="panel empty">${esc(T('err_forbidden'))}</div>`;
   const a = S.admin;
   if (!a) return `<div class="panel empty">${esc(T('loading'))}</div>`;
-  const sub = ['overview', 'reports', 'newspots', 'spots', 'feedback', 'admins', 'activity'];
-  const nav = `<div class="chips" style="margin-bottom:16px">${sub.map((k) => `<button class="chip" data-act="admintab" data-v="${k}" aria-pressed="${S.adminTab === k}">${esc(T('adm_' + k))}${k === 'feedback' && a.counts.feedbackNew ? `<i class="num">${a.counts.feedbackNew}</i>` : ''}${k === 'reports' && a.counts.reportsOpen ? `<i class="num">${a.counts.reportsOpen}</i>` : ''}${k === 'newspots' && a.counts.candidatesReady ? `<i class="num">${a.counts.candidatesReady}</i>` : ''}</button>`).join('')}</div>`;
+  const sub = ['overview', 'reports', 'newspots', 'hotpins', 'spots', 'feedback', 'admins', 'activity'];
+  const nav = `<div class="chips" style="margin-bottom:16px">${sub.map((k) => `<button class="chip" data-act="admintab" data-v="${k}" aria-pressed="${S.adminTab === k}">${esc(T('adm_' + k))}${k === 'feedback' && a.counts.feedbackNew ? `<i class="num">${a.counts.feedbackNew}</i>` : ''}${k === 'reports' && a.counts.reportsOpen ? `<i class="num">${a.counts.reportsOpen}</i>` : ''}${k === 'newspots' && a.counts.candidatesReady ? `<i class="num">${a.counts.candidatesReady}</i>` : ''}${k === 'hotpins' && a.counts.hotPins ? `<i class="num">${a.counts.hotPins}</i>` : ''}</button>`).join('')}</div>`;
   let body = '';
   if (S.adminTab === 'overview') {
     const c = a.counts, tile = (k, v) => `<div class="stat panel"><small>${esc(T(k))}</small><b class="num">${v}</b></div>`;
-    body = `<div class="stats">${tile('st_users', c.users)}${tile('st_new7', c.newUsers7d)}${tile('st_posts', c.posts)}${tile('st_catches', c.catches)}${tile('st_groups', c.groups)}${tile('st_msgs', c.messages)}${tile('st_spots', c.spots)}${tile('st_newspots', c.candidatesReady)}${tile('st_reports', c.reportsOpen)}${tile('st_fbnew', c.feedbackNew)}</div>
+    body = `<div class="stats">${tile('st_users', c.users)}${tile('st_new7', c.newUsers7d)}${tile('st_posts', c.posts)}${tile('st_catches', c.catches)}${tile('st_groups', c.groups)}${tile('st_msgs', c.messages)}${tile('st_spots', c.spots)}${tile('st_newspots', c.candidatesReady)}${tile('st_hotpins', c.hotPins || 0)}${tile('st_reports', c.reportsOpen)}${tile('st_fbnew', c.feedbackNew)}</div>
      <div class="panel pad"><b>${esc(T('adm_what'))}</b><p class="muted">${esc(T('adm_whatBody'))}</p><div class="row"><button class="btn primary" data-act="admintab" data-v="spots">${esc(T('adm_spots'))}</button><button class="btn" data-act="admintab" data-v="feedback">${esc(T('adm_feedback'))}</button></div></div>`;
   } else if (S.adminTab === 'spots') {
     const pref = `<option value="all">${esc(T('allPrefs'))}</option>` + D.PREFS.map((p) => `<option value="${p.id}"${S.spotPref === p.id ? ' selected' : ''}>${esc(nm(p))}</option>`).join('');
     body = `<div class="boardbar"><div class="filters"><input type="text" id="aspq" value="${esc(S.spotQ)}" placeholder="${esc(T('searchSpots'))}" aria-label="${esc(T('searchSpots'))}" autocomplete="off"><select id="aspp" aria-label="${esc(T('prefLbl'))}">${pref}</select><span></span></div><span class="row" style="gap:8px">${me() && me().owner ? `${S.imp && S.imp.state === 'running' ? `<span class="small muted" role="status">${esc(T('importProgress')(S.imp.done, S.imp.total, S.imp.added, S.imp.current))}</span>` : ''}<button class="btn" data-act="importosm"${S.imp && S.imp.state === 'running' ? ' disabled' : ''}>${esc(T('importOsm'))}</button>` : ''}<button class="btn primary" data-act="addspot">+ ${esc(T('addSpot'))}</button></span></div><p class="muted small" style="margin-bottom:10px">${esc(T('spotsNote'))} ${esc(T('importNote'))}</p><div id="aspots">${spotTable()}</div>`;
   } else if (S.adminTab === 'reports') body = reportsList();
   else if (S.adminTab === 'newspots') body = candidatesList();
+  else if (S.adminTab === 'hotpins') body = hotPinsList();
   else if (S.adminTab === 'feedback') body = feedbackList();
   else if (S.adminTab === 'admins') {
     const owner = !!me().owner;
@@ -1087,6 +1133,23 @@ function candidatesList() {
     <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn sm warn" data-act="candact" data-id="${esc(c.id)}" data-a="reject">${esc(T('ns_reject'))}</button><button class="btn sm primary" data-act="candact" data-id="${esc(c.id)}" data-a="approve">${esc(T('ns_approve'))}</button></div></article>`).join('');
   return `<p class="muted small" style="margin-bottom:12px">${esc(T('ns_intro'))}</p>${cards || `<div class="panel empty">${esc(T('ns_none'))}</div>`}`;
 }
+function hotPinsList() {
+  const list = S.admin.hotPins || [];
+  const prefOpts = (sel) => D.PREFS.map((p) => `<option value="${p.id}"${sel === p.id ? ' selected' : ''}>${esc(nm(p))}</option>`).join('');
+  const cards = list.map((c) => {
+    let near = null, best = Infinity;
+    S.spots.forEach((sp) => { if (sp.lat == null) return; const d = distKm(c.lat, c.lng, sp.lat, sp.lng); if (d < best) { best = d; near = sp; } });
+    return `<article class="panel fbcard">
+    <div class="row" style="gap:8px;justify-content:space-between"><span class="row" style="gap:8px"><span class="pill ride">${esc(T('hp_count')(c.n))}</span><span class="pill">${esc(T('hp_by'))} ${esc(c.nick)}</span></span><span class="muted small num">${esc(timeStr(c.last))}</span></div>
+    <p class="fbtext"><b>${esc(c.name)}</b>${c.note ? ' · ' + esc(c.note) : ''}</p>
+    <div class="small muted">${near ? esc(T('ns_near')(nm(near), Math.round(best * 10) / 10)) + ' · ' : ''}<span class="num">${c.lat}, ${c.lng}</span> · <a href="https://www.google.com/maps?q=${c.lat},${c.lng}" target="_blank" rel="noopener">${esc(T('ns_openMap'))}</a></div>
+    <div class="two"><label class="f">${esc(T('ns_nameEn'))}<input type="text" id="hp-en-${esc(c.id)}" maxlength="60" value="${esc(c.name)}"></label><label class="f">${esc(T('ns_nameJa'))}<input type="text" id="hp-ja-${esc(c.id)}" maxlength="60"></label></div>
+    <div class="two"><label class="f">${esc(T('typeLbl'))}<select id="hp-type-${esc(c.id)}">${['s', 'b', 'f'].map((t) => `<option value="${t}">${esc(T('type_' + t))}</option>`).join('')}</select></label><label class="f">${esc(T('prefLbl'))}<select id="hp-pref-${esc(c.id)}">${prefOpts(near ? near.pref : 'aichi')}</select></label></div>
+    <p class="err" id="hp-err-${esc(c.id)}" role="alert"></p>
+    <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn sm warn" data-act="hpact" data-id="${esc(c.id)}" data-a="dismiss">${esc(T('hp_dismiss'))}</button><button class="btn sm primary" data-act="hpact" data-id="${esc(c.id)}" data-a="publish">${esc(T('hp_publish'))}</button></div></article>`;
+  }).join('');
+  return `<p class="muted small" style="margin-bottom:12px">${esc(T('hp_intro'))}</p>${cards || `<div class="panel empty">${esc(T('hp_none'))}</div>`}`;
+}
 function reportsList() {
   const a = S.admin, open = a.reports.filter((r) => r.status === 'open'), done = a.reports.filter((r) => r.status !== 'open');
   const list = S.repFilter === 'open' ? open : done;
@@ -1106,10 +1169,11 @@ function inboxSheet() {
   const list = (S.data.inbox || []);
   const fresh = S.inboxNew || [];
   const body = list.length ? list.map((m) => `<article class="fbmine"${fresh.indexOf(m.id) > -1 ? ' style="border:1px solid var(--accent)"' : ''}>
-    <div class="row" style="gap:8px"><span class="pill car">${esc(T(m.kind === 'new_spot' ? 'ns_inboxTag' : 'fromAdmin'))}</span><span class="muted small">${esc(timeStr(m.created_at))}</span></div>
-    <p class="fbtext">${esc(m.kind === 'moderation' ? T('modMsg')(m.body.split('|')[0], m.body.split('|')[1]) : m.kind === 'new_spot' ? T('ns_inboxMsg')(+m.body.split('|')[0], +m.body.split('|')[1]) : m.body)}</p>
+    <div class="row" style="gap:8px"><span class="pill car">${esc(T({ new_spot: 'ns_inboxTag', hot_pin: 'hp_inboxTag', pin_shared: 'ps_inboxTag', pin_public: 'pp_inboxTag' }[m.kind] || 'fromAdmin'))}</span><span class="muted small">${esc(timeStr(m.created_at))}</span></div>
+    <p class="fbtext">${esc(m.kind === 'moderation' ? T('modMsg')(m.body.split('|')[0], m.body.split('|')[1]) : m.kind === 'new_spot' ? T('ns_inboxMsg')(+m.body.split('|')[0], +m.body.split('|')[1]) : m.kind === 'hot_pin' ? T('hp_inboxMsg')(+m.body.split('|')[0], m.body.split('|').slice(1).join('|')) : m.kind === 'pin_shared' ? T('ps_inboxMsg')(m.body.split('|')[0], m.body.split('|').slice(1).join('|')) : m.kind === 'pin_public' ? T('pp_inboxMsg')(m.body) : m.body)}</p>
     ${m.kind === 'new_spot' && isAdmin() ? `<div class="row"><button class="btn sm primary" data-act="reviewspots">${esc(T('ns_review'))}</button></div>` : ''}
-    ${m.ref_text ? `<p class="small muted">${esc(T(m.kind === 'moderation' ? 'aboutYourContent' : 'aboutYourFeedback'))}: ${esc(m.ref_text)}</p>` : ''}
+    ${m.kind === 'hot_pin' && isAdmin() ? `<div class="row"><button class="btn sm primary" data-act="reviewpins">${esc(T('hp_review'))}</button></div>` : ''}
+    ${m.ref_text ? `<p class="small muted">${esc(T(m.kind === 'moderation' ? 'aboutYourContent' : m.kind === 'pin_public' ? 'aboutYourPin' : 'aboutYourFeedback'))}: ${esc(m.ref_text)}</p>` : ''}
     <div class="row" style="justify-content:flex-end"><button class="linkbtn small" data-act="delinbox" data-id="${m.id}">${esc(T('del'))}</button></div></article>`).join('') : `<p class="muted">${esc(T('inboxEmpty'))}</p>`;
   return sheetWrap(`<h2>${esc(T('inboxTitle'))}</h2>${body}<div class="row" style="justify-content:flex-end"><button class="btn" data-act="closesheet">${esc(T('close'))}</button></div>`);
 }
@@ -1134,6 +1198,8 @@ function sheetHtml() {
     case 'feedback': return feedbackSheet();
     case 'inbox': return me() ? inboxSheet() : '';
     case 'pin': return me() ? pinSheet() : '';
+    case 'pinshare': return me() ? pinShareSheet() : '';
+    case 'pinlink': return me() ? pinLinkSheet() : '';
     case 'report': return me() ? reportSheet() : '';
     case 'catchview': return catchViewSheet();
   }
@@ -1312,6 +1378,37 @@ const A = {
   mappin() { if (!needLogin()) return false; S.pinMode = !S.pinMode; S.mapSel = null; },
   editpin(el) { S.sheet = { k: 'pin', id: el.dataset.id }; },
   delpin(el) { if (!confirm(T('confirmDelete'))) return false; api('DELETE', '/api/pins/' + el.dataset.id).then(() => { S.mapSel = null; return load(); }).then(() => render()).catch(fail); return false; },
+  sharepin(el) { if (!needLogin()) return false; S.sheet = { k: 'pinshare', id: el.dataset.id }; },
+  sharepins() { if (!needLogin()) return false; S.sheet = { k: 'pinshare', id: null }; },
+  sharepinto(el) { act(api('POST', '/api/pins/' + el.dataset.id + '/share', { to: el.dataset.u }), T('shareSent')); return false; },
+  unsharepin(el) { act(api('DELETE', '/api/pins/' + el.dataset.id + '/share/' + el.dataset.u)); return false; },
+  makelink(el) { act(api('POST', '/api/pin-links', el.dataset.id ? { pin: el.dataset.id } : {})); return false; },
+  revokelink(el) { if (!confirm(T('shareRevokeConfirm'))) return false; act(api('DELETE', '/api/pin-links/' + el.dataset.t)); return false; },
+  copylink(el) {
+    const url = pinLinkUrl(el.dataset.t), field = document.getElementById('pl-url');
+    const done = () => toast(T('shareCopied'));
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, () => { if (field) { field.select(); } });
+    else if (field) { field.select(); try { document.execCommand('copy'); done(); } catch (_) { /* user can copy manually */ } }
+    return false;
+  },
+  acceptlink(el) {
+    api('POST', '/api/pin-links/' + el.dataset.t + '/accept').then((r) => { closeSheet(); S.tab = 'map'; S.mapSel = null; return load().then(() => { toast(T('linkAdded')(r.added)); render(); }); }).catch((e) => { closeSheet(); fail(e); render(); });
+    return false;
+  },
+  savespin(el) { api('POST', '/api/shared-pins/' + el.dataset.id + '/save').then((r) => load().then(() => { S.mapSel = { t: 'pin', id: r.id }; S.mapFly = true; toast(T('saved')); render(); })).catch(fail); return false; },
+  rmspin(el) { if (!confirm(T('confirmDelete'))) return false; api('DELETE', '/api/shared-pins/' + el.dataset.id).then(() => { S.mapSel = null; return load(); }).then(() => render()).catch(fail); return false; },
+  reviewpins() { S.sheet = null; S.tab = 'admin'; S.adminTab = 'hotpins'; loadAdmin(); },
+  hpact(el) {
+    const id = el.dataset.id, a = el.dataset.a;
+    if (a === 'dismiss' && !confirm(T('hp_confirmDismiss'))) return false;
+    const body = { action: a };
+    if (a === 'publish') {
+      body.en = val('hp-en-' + id).trim(); body.ja = val('hp-ja-' + id).trim(); body.type = val('hp-type-' + id); body.pref = val('hp-pref-' + id);
+      if (body.en.length < 2 || !body.ja) { setErr('hp-err-' + id, { code: 'invalid_name' }); return false; }
+    }
+    api('POST', '/api/admin/pins/' + id, body).then(() => load().then(() => loadAdmin())).then(() => { toast(T(a === 'publish' ? 'hp_published' : 'hp_dismissed')); render(); }).catch((e) => setErr('hp-err-' + id, e));
+    return false;
+  },
   opencatch(el) { S.sheet = { k: 'catchview', id: el.dataset.c }; },
   sethome(el) { if (!needLogin()) return false; act(api('PATCH', '/api/me', { spot: el.dataset.id }), T('homeSet')); return false; },
   importosm() {
@@ -1538,7 +1635,12 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
 setInterval(() => { if (!document.hidden && S.loaded) load(true); }, 30000);
 
 /* ---------- start ---------- */
+/* a shared-spots link (?pins=TOKEN) is remembered, removed from the address bar, and offered once the person is signed in */
+try {
+  const lt = new URLSearchParams(location.search).get('pins');
+  if (lt && /^[0-9a-f]{48}$/.test(lt)) { S.pendingLink = lt; history.replaceState(null, '', location.pathname); }
+} catch (_) { /* no history API */ }
 render();
 connectEvents();
-load().then(() => { if (isAdmin()) loadAdmin(); });
+load().then(() => { if (isAdmin()) loadAdmin(); if (S.pendingLink && !me()) openAuth('login', T('linkNeedLogin')); });
 })();

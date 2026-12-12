@@ -277,6 +277,28 @@ function openDb(file) {
   if (v < 9) tx(db, () => {
     db.exec(`ALTER TABLE catches ADD COLUMN lat REAL; ALTER TABLE catches ADD COLUMN lng REAL; ALTER TABLE candidates ADD COLUMN notified_at TEXT; PRAGMA user_version=9`);
   });
+  /* v10: sharing private pins. Direct shares to friends and via links; admins review pins shared with several people and may publish them as spots. */
+  if (v < 10) tx(db, () => {
+    db.exec(`CREATE TABLE pin_shares(
+      pin_id TEXT NOT NULL REFERENCES pins(id) ON DELETE CASCADE,
+      to_user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      via TEXT NOT NULL DEFAULT 'friend' CHECK(via IN ('friend','link')),
+      created_at TEXT NOT NULL,
+      PRIMARY KEY(pin_id,to_user)
+    );
+    CREATE INDEX pin_shares_to ON pin_shares(to_user);
+    CREATE TABLE pin_links(
+      token TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      pin_id TEXT REFERENCES pins(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX pin_links_user ON pin_links(user_id);
+    ALTER TABLE pins ADD COLUMN share_notified_at TEXT;
+    ALTER TABLE pins ADD COLUMN admin_status TEXT NOT NULL DEFAULT '';
+    ALTER TABLE pins ADD COLUMN spot_id TEXT;
+    PRAGMA user_version=10`);
+  });
   seedSpots(db);
   /* Fill missing coordinates for built-in spots only; an admin's own edits are never overwritten. */
   const fill = db.prepare('UPDATE spots SET lat=?, lng=? WHERE id=? AND lat IS NULL');
