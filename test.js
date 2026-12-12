@@ -498,3 +498,83 @@ test('catch owner can edit everything except the photo; others cannot', async ()
   assert.equal(after.tackle.rod, 'new rod'); assert.equal(after.tackle.pub, true);
   assert.equal(after.photo, before.photo, 'photo unchanged');
 });
+
+test('sharing pins: friends, links, admin review and publishing', async () => {
+  const [erin, fran, gina, hank] = [client(), client(), client(), client()];
+  const ids = {};
+  for (const [n, c] of [['erin', erin], ['fran', fran], ['gina', gina], ['hank', hank]]) ids[n] = (await c('POST', '/api/register', { nick: n, password: PW })).body.id || (await c('GET', '/api/state')).body.me.id;
+  const befriend = async (a, b, bId) => { await a('POST', '/api/friends', { to: bId }); await b('POST', '/api/friends/' + (await a('GET', '/api/state')).body.me.id + '/accept'); };
+  await befriend(erin, fran, ids.fran);
+  await befriend(erin, gina, ids.gina);
+  const pin = (await erin('POST', '/api/pins', { name: 'Hidden breakwater', note: 'good at dusk', lat: 34.9, lng: 137.1 })).body.id;
+
+  /* only friends, only your own pins */
+  assert.equal((await erin('POST', `/api/pins/${pin}/share`, { to: ids.hank })).status, 403, 'not a friend');
+  assert.equal((await fran('POST', `/api/pins/${pin}/share`, { to: ids.erin })).status, 404, 'not the owner');
+  assert.equal((await client()('POST', `/api/pins/${pin}/share`, { to: ids.fran })).status, 401);
+
+  /* one friend: visible to them only, admins not yet told */
+  const adminInbox = async () => (await alice('GET', '/api/state')).body.inbox.filter((m) => m.kind === 'hot_pin');
+  const before = (await adminInbox()).length;
+  assert.equal((await erin('POST', `/api/pins/${pin}/share`, { to: ids.fran })).status, 200);
+  assert.equal((await erin('POST', `/api/pins/${pin}/share`, { to: ids.fran })).status, 200, 'sharing twice is harmless');
+  const fs1 = (await fran('GET', '/api/state')).body;
+  assert.equal(fs1.sharedPins.length, 1);
+  assert.equal(fs1.sharedPins[0].name, 'Hidden breakwater');
+  assert.equal(fs1.sharedPins[0].by, ids.erin);
+  assert.ok(fs1.inbox.some((m) => m.kind === 'pin_shared'), 'friend gets an inbox note');
+  assert.ok(!JSON.stringify((await hank('GET', '/api/state')).body).includes('Hidden breakwater'), 'others still see nothing');
+  assert.equal((await adminInbox()).length, before, 'one recipient is not enough');
+  assert.deepEqual((await erin('GET', '/api/state')).body.pins[0].shared, [ids.fran]);
+
+  /* a link: preview shows no coordinates; opening it counts as a second person */
+  const link = await erin('POST', '/api/pin-links', { pin });
+  assert.equal(link.status, 200);
+  assert.equal((await erin('POST', '/api/pin-links', { pin })).body.token, link.body.token, 'same link is reused');
+  assert.equal((await client()('GET', '/api/pin-links/' + link.body.token)).status, 401, 'login needed');
+  const prev = await hank('GET', '/api/pin-links/' + link.body.token);
+  assert.equal(prev.body.by, 'erin'); assert.equal(prev.body.count, 1);
+  assert.ok(!JSON.stringify(prev.body).includes('34.9'), 'no coordinates in the preview');
+  assert.equal((await erin('POST', `/api/pin-links/${link.body.token}/accept`)).status, 400, 'cannot open your own link');
+  assert.equal((await hank('POST', '/api/pin-links/deadbeef/accept')).status, 404);
+  assert.equal((await hank('POST', `/api/pin-links/${link.body.token}/accept`)).body.added, 1);
+  assert.equal((await hank('POST', `/api/pin-links/${link.body.token}/accept`)).body.added, 0, 'opening twice adds nothing');
+
+  /* two different people: admins are told exactly once */
+  assert.equal((await adminInbox()).length, before + 1);
+  assert.equal((await gina('POST', '/api/pin-links', {})).status, 400, 'no pins to share yet');
+  await erin('POST', `/api/pins/${pin}/share`, { to: ids.gina });
+  assert.equal((await adminInbox()).length, before + 1, 'not notified again for a third person');
+  const hot = (await alice('GET', '/api/admin/overview')).body.hotPins.find((p) => p.id === pin);
+  assert.equal(hot.n, 3); assert.equal(hot.nick, 'erin'); assert.equal(hot.name, 'Hidden breakwater');
+  assert.equal((await fran('GET', '/api/admin/overview')).status, 403);
+  assert.equal((await fran('POST', '/api/admin/pins/' + pin, { action: 'dismiss' })).status, 403);
+
+  /* all pins by link */
+  const second = (await erin('POST', '/api/pins', { name: 'Second reef', lat: 34.8, lng: 137.2 })).body.id;
+  const all = (await erin('POST', '/api/pin-links', {})).body.token;
+  assert.equal((await fran('POST', `/api/pin-links/${all}/accept`)).body.added, 1, 'only the pin fran did not have yet');
+  assert.equal((await fran('GET', '/api/state')).body.sharedPins.length, 2);
+
+  /* receiver keeps a private copy, or removes it; owner can stop sharing */
+  assert.equal((await fran('POST', `/api/shared-pins/${second}/save`)).status, 200);
+  assert.equal((await fran('GET', '/api/state')).body.pins.some((p) => p.name === 'Second reef'), true);
+  assert.equal((await fran('DELETE', `/api/shared-pins/${second}`)).status, 200);
+  assert.equal((await erin('DELETE', `/api/pins/${pin}/share/${ids.gina}`)).status, 200);
+  assert.equal((await gina('GET', '/api/state')).body.sharedPins.length, 0);
+  assert.equal((await hank('POST', `/api/shared-pins/${second}/save`)).status, 404, 'cannot copy what was not shared');
+
+  /* admin publishes it as a public spot under an edited name */
+  assert.equal((await alice('POST', '/api/admin/pins/' + pin, { action: 'publish', en: 'X', ja: '', type: 's', pref: 'aichi' })).status, 400, 'needs names');
+  const pub = await alice('POST', '/api/admin/pins/' + pin, { action: 'publish', en: 'Erin Breakwater', ja: 'エリン防波堤', type: 's', pref: 'aichi' });
+  assert.equal(pub.status, 200);
+  const spot = (await hank('GET', '/api/spots')).body.spots.find((s) => s.en === 'Erin Breakwater');
+  assert.ok(spot && spot.lat === 34.9 && spot.lng === 137.1, 'public spot at the pin location');
+  assert.equal((await erin('GET', '/api/state')).body.inbox.some((m) => m.kind === 'pin_public'), true, 'owner is told');
+  assert.equal((await alice('POST', '/api/admin/pins/' + pin, { action: 'dismiss' })).status, 409, 'already handled');
+  assert.ok(!(await alice('GET', '/api/admin/overview')).body.hotPins.some((p) => p.id === pin));
+
+  /* deleting a pin removes its shares and links */
+  assert.equal((await erin('DELETE', '/api/pins/' + second)).status, 200);
+  assert.equal((await fran('GET', '/api/state')).body.sharedPins.some((p) => p.id === second), false);
+});
