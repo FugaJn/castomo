@@ -1,5 +1,5 @@
 'use strict';
-/* Node's default gives each connection attempt only 250 ms, which is too short from servers far from the data sources (Overpass, JMA, Open-Meteo) and shows up as ETIMEDOUT. */
+/* Node's default gives each connection attempt only 250 ms, which is too short from servers far from the data sources (JMA, Open-Meteo) and shows up as ETIMEDOUT. */
 try { const net = require('node:net'); if (typeof net.setDefaultAutoSelectFamilyAttemptTimeout === 'function') net.setDefaultAutoSelectFamilyAttemptTimeout(5000); } catch (_) { /* older Node */ }
 /*
  * Castomo server. Node 22.5+, no npm dependencies.
@@ -1093,90 +1093,32 @@ function createApp(opts = {}) {
     return {};
   });
 
-  /* Owner-only: pull fishing spots from OpenStreetMap into the spot list (can take a minute). */
-  /* The import runs in the background (it can take several minutes) and the page polls its status. */
-  const impJob = { state: 'idle', total: osm.REGIONS.length, done: 0, found: 0, added: 0, duplicates: 0, unnamed: 0, failed: [], lastError: '', current: '', startedAt: null, finishedAt: null };
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  /* Ask each Overpass server in turn for one box. */
-  async function fetchBox(box) {
-    const errs = [];
-    for (const ep of osm.ENDPOINTS) {
-      const host = new URL(ep).host, ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 80000);
-      try {
-        const text = await fetchText(osm.urlFor(ep, box), ctrl.signal);
-        /* A busy server can answer with an XML/HTML error page even though JSON was asked for. */
-        if (/^\s*</.test(text)) throw new Error((/(?:runtime|parse) error:[^<]*/i.exec(text) || ['error page'])[0].replace(/\s+/g, ' ').trim());
-        const json = JSON.parse(text);
-        if (!json || !Array.isArray(json.elements)) throw new Error('unexpected response');
-        if (/runtime error|timed out|out of memory/i.test(json.remark || '')) throw new Error('server busy: ' + String(json.remark).slice(0, 60));
-        return { json, errs };
-      } catch (e) {
-        const code = ctrl.signal.aborted ? 'timeout' : String(e.cause && e.cause.code || e.message).slice(0, 90);
-        errs.push(host.replace(/^overpass[.-]?/, '').replace(/\.[a-z]+$/, '') + ': ' + code);
-        console.warn('[osm] ' + box[0] + ' [' + box.slice(1).join(',') + '] via ' + host + ': ' + e.message + (e.cause && e.cause.code ? ' (' + e.cause.code + ')' : ''));
-      } finally { clearTimeout(timer); }
-    }
-    return { json: null, errs };
-  }
-  function addSpots(json) {
-    const { spots, unnamed } = osm.parseOverpass(json);
-    const r = osm.importSpots(db, tx, spots);
-    impJob.found += spots.length; impJob.unnamed += unnamed; impJob.added += r.added; impJob.duplicates += r.duplicates;
-    if (r.added) { spotsRev = Date.now(); broadcast(); }
-  }
-  /* Try the whole region first. If every server fails, wait, then ask for it in four smaller boxes, each tried twice.
-     errs is null on success, otherwise the errors from the last failed request; reached is true if any box came back. */
-  async function importRegion(region, delay) {
-    impJob.current = region[0];
-    const whole = await fetchBox(region);
-    if (whole.json) { addSpots(whole.json); return { errs: null, reached: true }; }
-    /* Smaller boxes cannot help when every server refuses the request itself. */
-    if (whole.errs.every((e) => /HTTP (401|403|406)$/.test(e))) return { errs: whole.errs, reached: false };
-    let errs = null, lost = 0, reached = false;
-    const parts = osm.quarters(region);
-    for (let i = 0; i < parts.length && lost < 2; i++) {
-      impJob.current = region[0] + ' ' + (i + 1) + '/' + parts.length;
-      let got = null;
-      for (let attempt = 0; attempt < 2 && !got; attempt++) {
-        if (delay) await sleep(delay * (attempt ? 30 : 10));
-        got = await fetchBox(parts[i]);
-        if (!got.json) { errs = got.errs; got = null; }
-      }
-      if (got) { addSpots(got.json); reached = true; } else lost++;
-    }
-    return { errs: lost ? errs : null, reached };
-  }
-  /* Regions that failed last time go first, so they are not always the ones asked for after the servers have had enough. */
-  function importOrder() {
-    const last = q("SELECT detail FROM audit_log WHERE action='spots.import' ORDER BY id DESC LIMIT 1").get();
-    const failed = ((last && /failed regions: ([A-Za-z,]+)/.exec(last.detail) || [])[1] || '').split(',');
-    return [...osm.REGIONS].sort((a, b) => failed.includes(b[0]) - failed.includes(a[0]));
-  }
+  /* Owner-only: add fishing spots from the OpenStreetMap data file to the spot list. */
+  /* The import runs in the background and the page polls its status. */
+  const osmFile = opts.osmFile || path.join(__dirname, 'osm-data', 'spots.json');
+  const impJob = { state: 'idle', total: 1, done: 0, found: 0, added: 0, duplicates: 0, unnamed: 0, failed: [], lastError: '', current: '', startedAt: null, finishedAt: null };
   async function runImport(user) {
-    const delay = opts.importDelayMs != null ? opts.importDelayMs : 2000;
-    const reasons = new Map();   // error text -> regions that hit it
     try {
-      let dead = 0;   // regions in a row that no server answered at all
-      const fail = (name, why) => { impJob.failed.push(name); reasons.set(why, (reasons.get(why) || []).concat(name)); };
-      for (const region of importOrder()) {
-        /* Carrying on against servers that are not answering risks getting this server's address blocked. */
-        if (dead >= 2) { fail(region[0], 'not tried'); impJob.done++; continue; }
-        const { errs, reached } = await importRegion(region, delay);
-        if (errs) { impJob.lastError = errs.join('; '); fail(region[0], impJob.lastError); }
-        dead = reached ? 0 : dead + 1;
-        impJob.done++;
-        if (delay) await sleep(delay);
-      }
-      const why = [...reasons].map(([r, names]) => names.join(',') + ' = ' + r).join(' | ');
-      audit(user, 'spots.import', 'osm', `found ${impJob.found}, added ${impJob.added}, failed regions: ${impJob.failed.join(',') || 'none'}` + (why ? ` (${why})` : ''));
-    } catch (e) { console.warn('[osm] import crashed: ' + e.message); impJob.failed.push('internal'); }
-    impJob.state = 'done'; impJob.current = ''; impJob.finishedAt = nowISO();
+      const json = JSON.parse(await fs.promises.readFile(osmFile, 'utf8'));
+      if (!json || !Array.isArray(json.elements)) throw new Error('unexpected file contents');
+      const { spots, unnamed } = osm.parseElements(json);
+      const r = osm.importSpots(db, tx, spots);
+      Object.assign(impJob, { found: spots.length, unnamed, added: r.added, duplicates: r.duplicates });
+      if (r.added) { spotsRev = Date.now(); broadcast(); }
+      audit(user, 'spots.import', 'osm', `found ${impJob.found}, added ${impJob.added}, data from ${String(json.generated || 'unknown').slice(0, 10)}`);
+    } catch (e) {
+      console.warn('[osm] import failed: ' + e.message);
+      impJob.failed.push('file');
+      impJob.lastError = e.code === 'ENOENT' ? 'osm-data/spots.json is missing' : e.message.slice(0, 90);
+      audit(user, 'spots.import', 'osm', 'failed: ' + impJob.lastError);
+    }
+    impJob.done = 1; impJob.state = 'done'; impJob.finishedAt = nowISO();
   }
   route('POST', '/api/admin/import-osm', (c) => {
     const user = needAdmin(c);
     if (!isOwner(user)) throw new HttpError(403, 'forbidden');
     if (impJob.state === 'running') throw new HttpError(409, 'import_running');
-    Object.assign(impJob, { state: 'running', total: osm.REGIONS.length, done: 0, found: 0, added: 0, duplicates: 0, unnamed: 0, failed: [], lastError: '', current: '', startedAt: nowISO(), finishedAt: null });
+    Object.assign(impJob, { state: 'running', done: 0, found: 0, added: 0, duplicates: 0, unnamed: 0, failed: [], lastError: '', current: '', startedAt: nowISO(), finishedAt: null });
     runImport(user);
     return { ...impJob };
   });
