@@ -20,9 +20,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y osmium-tool
       - name: Download the Japan extract
         run: |
-          # Geofabrik first; the OpenStreetMap France mirror if it cannot be reached.
-          for url in https://download.geofabrik.de/asia/japan-latest.osm.pbf https://download.openstreetmap.fr/extracts/asia/japan-latest.osm.pbf; do
-            if curl -fL --retry 3 --retry-delay 20 --retry-all-errors --connect-timeout 30 -sS -o "$RUNNER_TEMP/japan.osm.pbf" "$url"; then
+          # OpenStreetMap France first: Geofabrik has been far too slow from GitHub's machines.
+          for url in https://download.openstreetmap.fr/extracts/asia/japan-latest.osm.pbf https://download.geofabrik.de/asia/japan-latest.osm.pbf; do
+            if curl -fL --retry 3 --retry-delay 20 --retry-all-errors --connect-timeout 30 -sS --speed-limit 2000000 --speed-time 60 -o "$RUNNER_TEMP/japan.osm.pbf" "$url"; then
               echo "Downloaded from $url"; ls -lh "$RUNNER_TEMP/japan.osm.pbf"; exit 0
             fi
           done

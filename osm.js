@@ -1,7 +1,7 @@
 'use strict';
 /*
  * Import fishing spots from OpenStreetMap into the spots table.
- * The data is a file built from a Geofabrik download (scripts/build-osm-spots.js), so no live map server is involved.
+ * The data is a file built from a downloaded Japan extract (scripts/build-osm-spots.js), so no live map server is involved.
  * OpenStreetMap data is © OpenStreetMap contributors, licensed ODbL (commercial use allowed with attribution).
  * Coverage in Japan is partial and tagging is inconsistent, so imported spots are a starting point: admins can edit or hide any of them.
  */
