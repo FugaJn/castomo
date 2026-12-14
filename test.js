@@ -607,3 +607,12 @@ test('OpenStreetMap import: splits a region that fails whole, and records why it
     assert.equal(asked.length, 9, 'every region is asked for again once servers answer');
   } finally { mock.overpass = null; }
 });
+
+test('OpenStreetMap import: asks for fishable fresh water and recognises it near the coast', () => {
+  const { queryFor, classify, REGIONS } = require('./osm.js');
+  assert.match(queryFor(REGIONS[0]), /"natural"="water"\]\["fishing"="yes"/);
+  assert.match(queryFor(REGIONS[0]), /"waterway"\]\["fishing"="yes"/);
+  assert.equal(classify({ name: '名港釣り堀' }, 35.09, 136.89), 'f');
+  assert.equal(classify({ name: '海上釣り堀' }, 35.09, 136.89), 's');
+  assert.equal(classify({ name: '名港釣り公園' }, 35.09, 136.89), 's');
+});

@@ -15,11 +15,14 @@ const REGIONS = [
 ];
 const ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 /* Each name search starts from a key that few objects have (leisure, tourism, man_made); a bare name regex over a whole region is far too slow for Overpass. */
-const NAME_RE = '海釣|釣り公園|釣公園|釣り場|釣場|釣り堀|釣堀|フィッシングパーク|フィッシングピア|マリンパーク|海づり|Fishing (Park|Pier|Area|Spot)|Marine Park';
+const NAME_RE = '海釣|釣り公園|釣公園|釣り場|釣場|釣り堀|釣堀|フィッシングパーク|フィッシングピア|マリンパーク|海づり|鱒釣|ます釣|マス釣|へら鮒|ヘラ鮒|Fishing (Park|Pier|Area|Spot)|Marine Park';
 const queryFor = (r) => '[out:json][timeout:60][bbox:' + r.slice(1).join(',') + '];(' +
   'nwr["leisure"="fishing"];' +
   'nwr["sport"="fishing"];' +
   'nwr["man_made"="pier"]["fishing"="yes"];' +
+  /* Lakes, ponds, reservoirs and rivers marked as open to fishing. */
+  'nwr["natural"="water"]["fishing"="yes"];' +
+  'nwr["waterway"]["fishing"="yes"];' +
   'nwr["leisure"]["name"~"' + NAME_RE + '"];' +
   'nwr["tourism"]["name"~"' + NAME_RE + '"];' +
   'nwr["man_made"]["name"~"' + NAME_RE + '"];' +
@@ -36,12 +39,17 @@ const SALT_MAN_MADE = new Set(['pier', 'breakwater', 'groyne', 'jetty']);
 
 function hasJapanese(s) { return /[぀-ヿ㐀-鿿]/.test(s); }
 
-/* Decide saltwater / freshwater from OSM tags, else from distance to the nearest tide station (coastal = salt). */
+/* Names that mean fresh water even close to the coast; anything with 海 (such as 海上釣り堀) is left to the other checks. */
+const FRESH_NAME = /釣り?堀|鱒|ます釣|マス釣|へら|ヘラ|渓流/;
+
+/* Decide saltwater / freshwater from OSM tags and name, else from distance to the nearest tide station (coastal = salt). */
 function classify(tags, lat, lng) {
   if (SALT_MAN_MADE.has(tags.man_made)) return 's';
   if (tags.water && FRESH_WATER.has(tags.water)) return 'f';
   if (tags.waterway || tags.natural === 'water') return 'f';
   if (tags.natural === 'bay' || tags.natural === 'coastline' || tags.seamark) return 's';
+  const name = tags['name:ja'] || tags.name || '';
+  if (FRESH_NAME.test(name) && !name.includes('海')) return 'f';
   let best = Infinity;
   for (const s of STATIONS) { const d = km(lat, lng, s[2], s[3]); if (d < best) best = d; }
   return best <= 6 ? 's' : 'f';
