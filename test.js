@@ -34,20 +34,20 @@ async function fetchText(url) {
   if (mock.fail) throw new Error('network down');
   if (url.startsWith('https://www.data.jma.go.jp/')) { const m = /txt\/(\d{4})\//.exec(url); return jmaFile(+m[1]); }
   if (url.startsWith('https://api.open-meteo.com/')) return weatherJson(url);
-  if (mock.overpass && url.includes('/api/interpreter')) return mock.overpass(url);
-  if (url.startsWith('https://overpass-api.de/')) return JSON.stringify({ elements: [
+  throw new Error('unexpected url ' + url);
+}
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'castomo-'));
+const osmFile = path.join(dir, 'osm-spots.json');
+fs.writeFileSync(osmFile, JSON.stringify({ generated: '2026-12-01T00:00:00Z', elements: [
     { type: 'node', id: 1, lat: 35.0, lng: 0, lon: 136.95, tags: { name: '知多 テスト釣り公園', 'name:en': 'Chita Test Fishing Park', leisure: 'fishing', man_made: 'pier' } },
     { type: 'way', id: 2, center: { lat: 36.2, lon: 139.1 }, tags: { name: '渡良瀬の釣り場', leisure: 'fishing', water: 'river' } },
     { type: 'node', id: 3, lat: 35.0, lon: 136.95, tags: { name: 'Same Place Dup', leisure: 'fishing' } },
     { type: 'node', id: 4, lat: 35.5, lon: 137.0, tags: { leisure: 'fishing' } },
     { type: 'node', id: 5, lat: 52.0, lon: 0.1, tags: { name: 'Not in Japan', leisure: 'fishing' } },
     { type: 'node', id: 6, lat: 35.09, lon: 136.89, tags: { name: 'Right on Nagoya Port', leisure: 'fishing' } }
-  ] });
-  throw new Error('unexpected url ' + url);
-}
-
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'castomo-'));
-const app = createApp({ dataDir: dir, fetchText, importDelayMs: 0 });
+  ] }));
+const app = createApp({ dataDir: dir, fetchText, osmFile });
 let base;
 test.before(async () => { await new Promise((ok) => app.server.listen(0, '127.0.0.1', ok)); base = 'http://127.0.0.1:' + app.server.address().port; });
 test.after(async () => { await app.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -580,39 +580,24 @@ test('sharing pins: friends, links, admin review and publishing', async () => {
   assert.equal((await fran('GET', '/api/state')).body.sharedPins.some((p) => p.id === second), false);
 });
 
-test('OpenStreetMap import: splits a region that fails whole, and records why it failed', async () => {
-  const run = async () => {
-    await alice('POST', '/api/admin/import-osm');
-    for (let i = 0; i < 200; i++) { const j = (await alice('GET', '/api/admin/import-osm')).body; if (j.state === 'done') return j; await new Promise((r) => setTimeout(r, 20)); }
-    throw new Error('import did not finish');
-  };
-  const height = (url) => { const [s, , n] = /\[bbox:([^\]]+)\]/.exec(decodeURIComponent(url))[1].split(',').map(Number); return n - s; };
-  try {
-    mock.overpass = (url) => { if (height(url) > 2.3) throw new Error('HTTP 504'); return JSON.stringify({ elements: [] }); };
-    assert.deepEqual((await run()).failed, [], 'quarters are small enough');
-    mock.overpass = () => { throw new Error('HTTP 429'); };
-    const all = await run();
-    assert.equal(all.failed.length, 9);
-    assert.match(all.lastError, /HTTP 429/);
-    mock.overpass = () => { throw new Error('HTTP 403'); };
-    const before = mock.calls.length;
-    await run();
-    assert.equal(mock.calls.length - before, 6, 'a refusal is not retried, and the import stops after two dead regions');
-    mock.overpass = () => '<?xml version="1.0"?><html><p><strong>Error</strong>: runtime error: The server is probably too busy. </p></html>';
-    assert.match((await run()).lastError, /runtime error: The server is probably too busy/);
-    const asked = [];
-    mock.overpass = (url) => { asked.push(decodeURIComponent(url)); return JSON.stringify({ elements: [] }); };
-    await alice('POST', '/api/admin/import-osm');
-    for (let i = 0; i < 200 && (await alice('GET', '/api/admin/import-osm')).body.state !== 'done'; i++) await new Promise((r) => setTimeout(r, 20));
-    assert.equal(asked.length, 9, 'every region is asked for again once servers answer');
-  } finally { mock.overpass = null; }
-});
-
-test('OpenStreetMap import: asks for fishable fresh water and recognises it near the coast', () => {
-  const { queryFor, classify, REGIONS } = require('./osm.js');
-  assert.match(queryFor(REGIONS[0]), /"natural"="water"\]\["fishing"="yes"/);
-  assert.match(queryFor(REGIONS[0]), /"waterway"\]\["fishing"="yes"/);
+test('OpenStreetMap data: picks fishing places and marks freshwater names near the coast', () => {
+  const { matches, classify } = require('./osm.js');
+  assert.ok(matches({ leisure: 'fishing' }));
+  assert.ok(matches({ natural: 'water', fishing: 'yes' }));
+  assert.ok(matches({ waterway: 'river', fishing: 'yes' }));
+  assert.ok(matches({ tourism: 'attraction', name: '名港釣り公園' }));
+  assert.ok(!matches({ man_made: 'tower', name: '展望台' }));
+  assert.ok(!matches({ natural: 'water' }));
   assert.equal(classify({ name: '名港釣り堀' }, 35.09, 136.89), 'f');
   assert.equal(classify({ name: '海上釣り堀' }, 35.09, 136.89), 's');
-  assert.equal(classify({ name: '名港釣り公園' }, 35.09, 136.89), 's');
+  assert.equal(classify({ name: '野北漁港' }, 36.2, 138.0), 's', 'a fishing harbour is salt even far from a tide station');
+});
+
+test('OpenStreetMap data file is built from osmium output', () => {
+  const { execFileSync } = require('node:child_process');
+  const out = path.join(dir, 'built.json');
+  const line = (p, coordinates) => '\x1e' + JSON.stringify({ type: 'Feature', properties: p, geometry: { type: 'LineString', coordinates } });
+  const input = [line({ '@type': 'way', '@id': 7, leisure: 'fishing', name: 'A', highway: 'x' }, [[136, 35], [137, 36]]), line({ '@type': 'way', '@id': 8, leisure: 'park' }, [[136, 35]])].join('\n');
+  execFileSync(process.execPath, [path.join(__dirname, 'scripts', 'build-osm-spots.js'), out], { input, env: { ...process.env, MIN_SPOTS: '1' }, stdio: ['pipe', 'ignore', 'pipe'] });
+  assert.deepEqual(JSON.parse(fs.readFileSync(out, 'utf8')).elements, [{ type: 'way', id: 7, lat: 35.5, lon: 136.5, tags: { name: 'A', leisure: 'fishing' } }]);
 });

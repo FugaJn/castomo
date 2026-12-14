@@ -1,0 +1,40 @@
+name: Update OpenStreetMap fishing spots
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/osm-data.yml', 'scripts/build-osm-spots.js', 'osm.js']
+permissions:
+  contents: write
+concurrency:
+  group: osm-data-${{ github.ref }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install osmium
+        run: sudo apt-get update && sudo apt-get install -y osmium-tool
+      - name: Download the Japan extract
+        run: |
+          # OpenStreetMap France first: Geofabrik has been far too slow from GitHub's machines.
+          for url in https://download.openstreetmap.fr/extracts/asia/japan-latest.osm.pbf https://download.geofabrik.de/asia/japan-latest.osm.pbf; do
+            if curl -fL --retry 3 --retry-delay 20 --retry-all-errors --connect-timeout 30 -sS --speed-limit 2000000 --speed-time 60 -o "$RUNNER_TEMP/japan.osm.pbf" "$url"; then
+              echo "Downloaded from $url"; ls -lh "$RUNNER_TEMP/japan.osm.pbf"; exit 0
+            fi
+          done
+          exit 1
+      - name: Pick out fishing spots
+        run: |
+          set -o pipefail
+          osmium tags-filter "$RUNNER_TEMP/japan.osm.pbf" nwr/leisure nwr/tourism nwr/man_made nwr/sport nwr/fishing -o "$RUNNER_TEMP/filtered.osm.pbf"
+          osmium export "$RUNNER_TEMP/filtered.osm.pbf" -f geojsonseq -a type,id | node scripts/build-osm-spots.js
+      - name: Commit the result
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add osm-data/spots.json
+          git diff --cached --quiet || { git commit -m 'Update OpenStreetMap fishing spots' && git push; }

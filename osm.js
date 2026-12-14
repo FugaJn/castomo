@@ -1,38 +1,24 @@
 'use strict';
 /*
- * Import fishing spots from OpenStreetMap (Overpass API) into the spots table.
+ * Import fishing spots from OpenStreetMap into the spots table.
+ * The data is a file built from a downloaded Japan extract (scripts/build-osm-spots.js), so no live map server is involved.
  * OpenStreetMap data is © OpenStreetMap contributors, licensed ODbL (commercial use allowed with attribution).
  * Coverage in Japan is partial and tagging is inconsistent, so imported spots are a starting point: admins can edit or hide any of them.
  */
 const { km } = require('./marine.js');
 const STATIONS = require('./stations.js');
 
-/* One query per region of Japan keeps each Overpass request small enough to finish (a single nationwide query is usually rejected or times out). Boxes overlap a little; duplicates are skipped by OSM id. */
-const REGIONS = [
-  ['Hokkaido', 41.3, 139.3, 45.6, 145.9], ['Tohoku', 37.7, 139.0, 41.6, 142.2], ['Kanto', 34.6, 138.2, 37.2, 141.0],
-  ['Chubu', 34.5, 135.8, 38.6, 139.4], ['Kinki', 33.4, 134.0, 35.8, 136.9], ['Chugoku', 33.6, 130.7, 35.7, 134.5],
-  ['Shikoku', 32.7, 132.0, 34.4, 134.8], ['Kyushu', 30.9, 128.6, 34.8, 132.2], ['Okinawa', 24.0, 122.9, 28.5, 131.4]
-];
-const ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
-/* Each name search starts from a key that few objects have (leisure, tourism, man_made); a bare name regex over a whole region is far too slow for Overpass. */
-const NAME_RE = '海釣|釣り公園|釣公園|釣り場|釣場|釣り堀|釣堀|フィッシングパーク|フィッシングピア|マリンパーク|海づり|鱒釣|ます釣|マス釣|へら鮒|ヘラ鮒|Fishing (Park|Pier|Area|Spot)|Marine Park';
-const queryFor = (r) => '[out:json][timeout:60][bbox:' + r.slice(1).join(',') + '];(' +
-  'nwr["leisure"="fishing"];' +
-  'nwr["sport"="fishing"];' +
-  'nwr["man_made"="pier"]["fishing"="yes"];' +
-  /* Lakes, ponds, reservoirs and rivers marked as open to fishing. */
-  'nwr["natural"="water"]["fishing"="yes"];' +
-  'nwr["waterway"]["fishing"="yes"];' +
-  'nwr["leisure"]["name"~"' + NAME_RE + '"];' +
-  'nwr["tourism"]["name"~"' + NAME_RE + '"];' +
-  'nwr["man_made"]["name"~"' + NAME_RE + '"];' +
-  ');out center tags;';
-/* Four smaller boxes covering a region, used when the whole region is too much for a server. */
-function quarters(r) {
-  const [name, s, w, n, e] = r, lat = (s + n) / 2, lng = (w + e) / 2;
-  return [[name, s, w, lat, lng], [name, s, lng, lat, e], [name, lat, w, n, lng], [name, lat, lng, n, e]];
+const NAME_RE = /海釣|釣り公園|釣公園|釣り場|釣場|釣り堀|釣堀|フィッシングパーク|フィッシングピア|マリンパーク|海づり|鱒釣|ます釣|マス釣|へら鮒|ヘラ鮒|Fishing (Park|Pier|Area|Spot)|Marine Park/;
+/* Tags the import reads; the data file keeps only these. */
+const KEPT_TAGS = ['name', 'name:ja', 'name:en', 'name:ja_rm', 'leisure', 'sport', 'fishing', 'tourism', 'man_made', 'water', 'waterway', 'natural', 'seamark', 'seamark:type', 'shop', 'office', 'amenity'];
+
+/* Is this OpenStreetMap object a fishing place? */
+function matches(t) {
+  if (t.leisure === 'fishing' || t.sport === 'fishing') return true;
+  /* Piers, lakes, ponds, reservoirs and rivers marked as open to fishing. */
+  if (t.fishing === 'yes' && (t.man_made === 'pier' || t.natural === 'water' || t.waterway)) return true;
+  return !!(t.leisure || t.tourism || t.man_made) && NAME_RE.test(t.name || '');
 }
-const urlFor = (endpoint, region) => endpoint + '?data=' + encodeURIComponent(queryFor(region));
 
 const FRESH_WATER = new Set(['river', 'lake', 'pond', 'reservoir', 'canal', 'stream', 'stream_pool', 'oxbow', 'lagoon_fresh']);
 const SALT_MAN_MADE = new Set(['pier', 'breakwater', 'groyne', 'jetty']);
@@ -50,13 +36,14 @@ function classify(tags, lat, lng) {
   if (tags.natural === 'bay' || tags.natural === 'coastline' || tags.seamark) return 's';
   const name = tags['name:ja'] || tags.name || '';
   if (FRESH_NAME.test(name) && !name.includes('海')) return 'f';
+  if (/漁港|海釣|海づり/.test(name)) return 's';
   let best = Infinity;
   for (const s of STATIONS) { const d = km(lat, lng, s[2], s[3]); if (d < best) best = d; }
   return best <= 6 ? 's' : 'f';
 }
 
-/* Turn an Overpass response into candidate spots. */
-function parseOverpass(json) {
+/* Turn OpenStreetMap elements into candidate spots. */
+function parseElements(json) {
   const out = [];
   let unnamed = 0;
   for (const el of (json && json.elements) || []) {
@@ -97,4 +84,4 @@ function importSpots(db, tx, candidates) {
   return { added, duplicates: dup };
 }
 
-module.exports = { REGIONS, ENDPOINTS, quarters, queryFor, urlFor, parseOverpass, importSpots, classify };
+module.exports = { KEPT_TAGS, matches, parseElements, importSpots, classify };
