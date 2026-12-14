@@ -24,6 +24,11 @@ const queryFor = (r) => '[out:json][timeout:60][bbox:' + r.slice(1).join(',') + 
   'nwr["tourism"]["name"~"' + NAME_RE + '"];' +
   'nwr["man_made"]["name"~"' + NAME_RE + '"];' +
   ');out center tags;';
+/* Four smaller boxes covering a region, used when the whole region is too much for a server. */
+function quarters(r) {
+  const [name, s, w, n, e] = r, lat = (s + n) / 2, lng = (w + e) / 2;
+  return [[name, s, w, lat, lng], [name, s, lng, lat, e], [name, lat, w, n, lng], [name, lat, lng, n, e]];
+}
 const urlFor = (endpoint, region) => endpoint + '?data=' + encodeURIComponent(queryFor(region));
 
 const FRESH_WATER = new Set(['river', 'lake', 'pond', 'reservoir', 'canal', 'stream', 'stream_pool', 'oxbow', 'lagoon_fresh']);
@@ -84,4 +89,4 @@ function importSpots(db, tx, candidates) {
   return { added, duplicates: dup };
 }
 
-module.exports = { REGIONS, ENDPOINTS, queryFor, urlFor, parseOverpass, importSpots, classify };
+module.exports = { REGIONS, ENDPOINTS, quarters, queryFor, urlFor, parseOverpass, importSpots, classify };

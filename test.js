@@ -34,6 +34,7 @@ async function fetchText(url) {
   if (mock.fail) throw new Error('network down');
   if (url.startsWith('https://www.data.jma.go.jp/')) { const m = /txt\/(\d{4})\//.exec(url); return jmaFile(+m[1]); }
   if (url.startsWith('https://api.open-meteo.com/')) return weatherJson(url);
+  if (mock.overpass && url.includes('/api/interpreter')) return mock.overpass(url);
   if (url.startsWith('https://overpass-api.de/')) return JSON.stringify({ elements: [
     { type: 'node', id: 1, lat: 35.0, lng: 0, lon: 136.95, tags: { name: '知多 テスト釣り公園', 'name:en': 'Chita Test Fishing Park', leisure: 'fishing', man_made: 'pier' } },
     { type: 'way', id: 2, center: { lat: 36.2, lon: 139.1 }, tags: { name: '渡良瀬の釣り場', leisure: 'fishing', water: 'river' } },
@@ -577,4 +578,25 @@ test('sharing pins: friends, links, admin review and publishing', async () => {
   /* deleting a pin removes its shares and links */
   assert.equal((await erin('DELETE', '/api/pins/' + second)).status, 200);
   assert.equal((await fran('GET', '/api/state')).body.sharedPins.some((p) => p.id === second), false);
+});
+
+test('OpenStreetMap import: splits a region that fails whole, and records why it failed', async () => {
+  const run = async () => {
+    await alice('POST', '/api/admin/import-osm');
+    for (let i = 0; i < 200; i++) { const j = (await alice('GET', '/api/admin/import-osm')).body; if (j.state === 'done') return j; await new Promise((r) => setTimeout(r, 20)); }
+    throw new Error('import did not finish');
+  };
+  const height = (url) => { const [s, , n] = /\[bbox:([^\]]+)\]/.exec(decodeURIComponent(url))[1].split(',').map(Number); return n - s; };
+  try {
+    mock.overpass = (url) => { if (height(url) > 2.3) throw new Error('HTTP 504'); return JSON.stringify({ elements: [] }); };
+    assert.deepEqual((await run()).failed, [], 'quarters are small enough');
+    mock.overpass = () => { throw new Error('HTTP 429'); };
+    const all = await run();
+    assert.equal(all.failed.length, 9);
+    assert.match(all.lastError, /HTTP 429/);
+    mock.overpass = () => { throw new Error('HTTP 403'); };
+    const before = mock.calls.length;
+    await run();
+    assert.equal(mock.calls.length - before, 27, 'a refusal is not retried in smaller boxes');
+  } finally { mock.overpass = null; }
 });
