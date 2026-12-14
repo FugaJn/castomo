@@ -36,6 +36,7 @@ function classify(tags, lat, lng) {
   if (tags.natural === 'bay' || tags.natural === 'coastline' || tags.seamark) return 's';
   const name = tags['name:ja'] || tags.name || '';
   if (FRESH_NAME.test(name) && !name.includes('海')) return 'f';
+  if (/漁港|海釣|海づり/.test(name)) return 's';
   let best = Infinity;
   for (const s of STATIONS) { const d = km(lat, lng, s[2], s[3]); if (d < best) best = d; }
   return best <= 6 ? 's' : 'f';

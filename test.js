@@ -590,6 +590,7 @@ test('OpenStreetMap data: picks fishing places and marks freshwater names near t
   assert.ok(!matches({ natural: 'water' }));
   assert.equal(classify({ name: '名港釣り堀' }, 35.09, 136.89), 'f');
   assert.equal(classify({ name: '海上釣り堀' }, 35.09, 136.89), 's');
+  assert.equal(classify({ name: '野北漁港' }, 36.2, 138.0), 's', 'a fishing harbour is salt even far from a tide station');
 });
 
 test('OpenStreetMap data file is built from osmium output', () => {
