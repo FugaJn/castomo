@@ -597,6 +597,13 @@ test('OpenStreetMap import: splits a region that fails whole, and records why it
     mock.overpass = () => { throw new Error('HTTP 403'); };
     const before = mock.calls.length;
     await run();
-    assert.equal(mock.calls.length - before, 27, 'a refusal is not retried in smaller boxes');
+    assert.equal(mock.calls.length - before, 6, 'a refusal is not retried, and the import stops after two dead regions');
+    mock.overpass = () => '<?xml version="1.0"?><html><p><strong>Error</strong>: runtime error: The server is probably too busy. </p></html>';
+    assert.match((await run()).lastError, /runtime error: The server is probably too busy/);
+    const asked = [];
+    mock.overpass = (url) => { asked.push(decodeURIComponent(url)); return JSON.stringify({ elements: [] }); };
+    await alice('POST', '/api/admin/import-osm');
+    for (let i = 0; i < 200 && (await alice('GET', '/api/admin/import-osm')).body.state !== 'done'; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(asked.length, 9, 'every region is asked for again once servers answer');
   } finally { mock.overpass = null; }
 });

@@ -1103,12 +1103,15 @@ function createApp(opts = {}) {
     for (const ep of osm.ENDPOINTS) {
       const host = new URL(ep).host, ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 80000);
       try {
-        const json = JSON.parse(await fetchText(osm.urlFor(ep, box), ctrl.signal));
+        const text = await fetchText(osm.urlFor(ep, box), ctrl.signal);
+        /* A busy server can answer with an XML/HTML error page even though JSON was asked for. */
+        if (/^\s*</.test(text)) throw new Error((/(?:runtime|parse) error:[^<]*/i.exec(text) || ['error page'])[0].replace(/\s+/g, ' ').trim());
+        const json = JSON.parse(text);
         if (!json || !Array.isArray(json.elements)) throw new Error('unexpected response');
         if (/runtime error|timed out|out of memory/i.test(json.remark || '')) throw new Error('server busy: ' + String(json.remark).slice(0, 60));
         return { json, errs };
       } catch (e) {
-        const code = ctrl.signal.aborted ? 'timeout' : String(e.cause && e.cause.code || e.message).slice(0, 40);
+        const code = ctrl.signal.aborted ? 'timeout' : String(e.cause && e.cause.code || e.message).slice(0, 90);
         errs.push(host.replace(/^overpass[.-]?/, '').replace(/\.[a-z]+$/, '') + ': ' + code);
         console.warn('[osm] ' + box[0] + ' [' + box.slice(1).join(',') + '] via ' + host + ': ' + e.message + (e.cause && e.cause.code ? ' (' + e.cause.code + ')' : ''));
       } finally { clearTimeout(timer); }
@@ -1122,38 +1125,45 @@ function createApp(opts = {}) {
     if (r.added) { spotsRev = Date.now(); broadcast(); }
   }
   /* Try the whole region first. If every server fails, wait, then ask for it in four smaller boxes, each tried twice.
-     Returns null on success, otherwise the errors from the last failed request. */
+     errs is null on success, otherwise the errors from the last failed request; reached is true if any box came back. */
   async function importRegion(region, delay) {
     impJob.current = region[0];
     const whole = await fetchBox(region);
-    if (whole.json) { addSpots(whole.json); return null; }
+    if (whole.json) { addSpots(whole.json); return { errs: null, reached: true }; }
     /* Smaller boxes cannot help when every server refuses the request itself. */
-    if (whole.errs.every((e) => /HTTP (401|403|406)$/.test(e))) return whole.errs;
-    let errs = null, lost = 0;
+    if (whole.errs.every((e) => /HTTP (401|403|406)$/.test(e))) return { errs: whole.errs, reached: false };
+    let errs = null, lost = 0, reached = false;
     const parts = osm.quarters(region);
     for (let i = 0; i < parts.length && lost < 2; i++) {
       impJob.current = region[0] + ' ' + (i + 1) + '/' + parts.length;
       let got = null;
       for (let attempt = 0; attempt < 2 && !got; attempt++) {
-        if (delay) await sleep(delay * (attempt ? 10 : 3));
+        if (delay) await sleep(delay * (attempt ? 30 : 10));
         got = await fetchBox(parts[i]);
         if (!got.json) { errs = got.errs; got = null; }
       }
-      if (got) addSpots(got.json); else lost++;
+      if (got) { addSpots(got.json); reached = true; } else lost++;
     }
-    return lost ? errs : null;
+    return { errs: lost ? errs : null, reached };
+  }
+  /* Regions that failed last time go first, so they are not always the ones asked for after the servers have had enough. */
+  function importOrder() {
+    const last = q("SELECT detail FROM audit_log WHERE action='spots.import' ORDER BY id DESC LIMIT 1").get();
+    const failed = ((last && /failed regions: ([A-Za-z,]+)/.exec(last.detail) || [])[1] || '').split(',');
+    return [...osm.REGIONS].sort((a, b) => failed.includes(b[0]) - failed.includes(a[0]));
   }
   async function runImport(user) {
     const delay = opts.importDelayMs != null ? opts.importDelayMs : 2000;
     const reasons = new Map();   // error text -> regions that hit it
     try {
-      for (const region of osm.REGIONS) {
-        const errs = await importRegion(region, delay);
-        if (errs) {
-          const why = errs.join('; ');
-          impJob.failed.push(region[0]); impJob.lastError = why;
-          reasons.set(why, (reasons.get(why) || []).concat(region[0]));
-        }
+      let dead = 0;   // regions in a row that no server answered at all
+      const fail = (name, why) => { impJob.failed.push(name); reasons.set(why, (reasons.get(why) || []).concat(name)); };
+      for (const region of importOrder()) {
+        /* Carrying on against servers that are not answering risks getting this server's address blocked. */
+        if (dead >= 2) { fail(region[0], 'not tried'); impJob.done++; continue; }
+        const { errs, reached } = await importRegion(region, delay);
+        if (errs) { impJob.lastError = errs.join('; '); fail(region[0], impJob.lastError); }
+        dead = reached ? 0 : dead + 1;
         impJob.done++;
         if (delay) await sleep(delay);
       }
