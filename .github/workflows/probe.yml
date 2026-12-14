@@ -1,0 +1,20 @@
+name: Probe download sources
+on:
+  push:
+    branches: [probe-download]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Time the first part of each source
+        run: |
+          for url in \
+            https://download.geofabrik.de/asia/japan-latest.osm.pbf \
+            https://download.geofabrik.de/asia/japan/shikoku-latest.osm.pbf \
+            https://download.openstreetmap.fr/extracts/asia/japan-latest.osm.pbf \
+            https://download.openstreetmap.fr/extracts/asia/japan.osm.pbf ; do
+            curl -sSL -r 0-200000000 --connect-timeout 20 --max-time 60 -o /dev/null -w "RESULT %{http_code} bytes=%{size_download} speed=%{speed_download} $url\n" "$url" || echo "RESULT failed $url"
+            curl -sSIL --connect-timeout 20 --max-time 30 "$url" | grep -iE "^(HTTP|content-length)" | sed "s|^|HEAD |" || true
+          done
