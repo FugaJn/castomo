@@ -103,7 +103,7 @@ function createApp(opts = {}) {
   const validLng = (v) => typeof v === 'number' && v >= 122 && v <= 154;
   let spotsRev = Date.now();
   function audit(user, action, target, detail) {
-    q('INSERT INTO audit_log(actor,actor_nick,action,target,detail,created_at) VALUES(?,?,?,?,?,?)').run(user ? user.id : null, user ? user.nick : 'cli', action, String(target || '').slice(0, 80), String(detail || '').slice(0, 300), nowISO());
+    q('INSERT INTO audit_log(actor,actor_nick,action,target,detail,created_at) VALUES(?,?,?,?,?,?)').run(user ? user.id : null, user ? user.nick : 'cli', action, String(target || '').slice(0, 80), String(detail || '').slice(0, 600), nowISO());
   }
 
   /* ---------- new-spot discovery from photo locations ---------- */
@@ -1097,27 +1097,68 @@ function createApp(opts = {}) {
   /* The import runs in the background (it can take several minutes) and the page polls its status. */
   const impJob = { state: 'idle', total: osm.REGIONS.length, done: 0, found: 0, added: 0, duplicates: 0, unnamed: 0, failed: [], lastError: '', current: '', startedAt: null, finishedAt: null };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  /* Ask each Overpass server in turn for one box. */
+  async function fetchBox(box) {
+    const errs = [];
+    for (const ep of osm.ENDPOINTS) {
+      const host = new URL(ep).host, ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 80000);
+      try {
+        const json = JSON.parse(await fetchText(osm.urlFor(ep, box), ctrl.signal));
+        if (!json || !Array.isArray(json.elements)) throw new Error('unexpected response');
+        if (/runtime error|timed out|out of memory/i.test(json.remark || '')) throw new Error('server busy: ' + String(json.remark).slice(0, 60));
+        return { json, errs };
+      } catch (e) {
+        const code = ctrl.signal.aborted ? 'timeout' : String(e.cause && e.cause.code || e.message).slice(0, 40);
+        errs.push(host.replace(/^overpass[.-]?/, '').replace(/\.[a-z]+$/, '') + ': ' + code);
+        console.warn('[osm] ' + box[0] + ' [' + box.slice(1).join(',') + '] via ' + host + ': ' + e.message + (e.cause && e.cause.code ? ' (' + e.cause.code + ')' : ''));
+      } finally { clearTimeout(timer); }
+    }
+    return { json: null, errs };
+  }
+  function addSpots(json) {
+    const { spots, unnamed } = osm.parseOverpass(json);
+    const r = osm.importSpots(db, tx, spots);
+    impJob.found += spots.length; impJob.unnamed += unnamed; impJob.added += r.added; impJob.duplicates += r.duplicates;
+    if (r.added) { spotsRev = Date.now(); broadcast(); }
+  }
+  /* Try the whole region first. If every server fails, wait, then ask for it in four smaller boxes, each tried twice.
+     Returns null on success, otherwise the errors from the last failed request. */
+  async function importRegion(region, delay) {
+    impJob.current = region[0];
+    const whole = await fetchBox(region);
+    if (whole.json) { addSpots(whole.json); return null; }
+    /* Smaller boxes cannot help when every server refuses the request itself. */
+    if (whole.errs.every((e) => /HTTP (401|403|406)$/.test(e))) return whole.errs;
+    let errs = null, lost = 0;
+    const parts = osm.quarters(region);
+    for (let i = 0; i < parts.length && lost < 2; i++) {
+      impJob.current = region[0] + ' ' + (i + 1) + '/' + parts.length;
+      let got = null;
+      for (let attempt = 0; attempt < 2 && !got; attempt++) {
+        if (delay) await sleep(delay * (attempt ? 10 : 3));
+        got = await fetchBox(parts[i]);
+        if (!got.json) { errs = got.errs; got = null; }
+      }
+      if (got) addSpots(got.json); else lost++;
+    }
+    return lost ? errs : null;
+  }
   async function runImport(user) {
     const delay = opts.importDelayMs != null ? opts.importDelayMs : 2000;
+    const reasons = new Map();   // error text -> regions that hit it
     try {
       for (const region of osm.REGIONS) {
-        let json = null; const errs = []; impJob.current = region[0];
-        for (const ep of osm.ENDPOINTS) {
-          const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 80000);
-          try { json = JSON.parse(await fetchText(osm.urlFor(ep, region), ctrl.signal)); if (!json || !Array.isArray(json.elements)) throw new Error('unexpected response'); if (/runtime error|timed out|out of memory/i.test(json.remark || '')) throw new Error('server busy: ' + String(json.remark).slice(0, 60)); break; }
-          catch (e) { json = null; const why = new URL(ep).host.replace(/^overpass[.-]?/, '').replace(/\.[a-z]+$/, '') + ': ' + String(e.cause && e.cause.code || e.message).slice(0, 40); errs.push(why); console.warn('[osm] ' + region[0] + ' via ' + new URL(ep).host + ': ' + e.message + (e.cause && e.cause.code ? ' (' + e.cause.code + ')' : '')); }
-          finally { clearTimeout(timer); }
+        const errs = await importRegion(region, delay);
+        if (errs) {
+          const why = errs.join('; ');
+          impJob.failed.push(region[0]); impJob.lastError = why;
+          reasons.set(why, (reasons.get(why) || []).concat(region[0]));
         }
-        if (json) {
-          const { spots, unnamed } = osm.parseOverpass(json);
-          const r = osm.importSpots(db, tx, spots);
-          impJob.found += spots.length; impJob.unnamed += unnamed; impJob.added += r.added; impJob.duplicates += r.duplicates;
-          if (r.added) { spotsRev = Date.now(); broadcast(); }
-        } else { impJob.failed.push(region[0]); impJob.lastError = errs.join('; '); }
         impJob.done++;
         if (delay) await sleep(delay);
       }
-      audit(user, 'spots.import', 'osm', `found ${impJob.found}, added ${impJob.added}, failed regions: ${impJob.failed.join(',') || 'none'}`);
+      const why = [...reasons].map(([r, names]) => names.join(',') + ' = ' + r).join(' | ');
+      audit(user, 'spots.import', 'osm', `found ${impJob.found}, added ${impJob.added}, failed regions: ${impJob.failed.join(',') || 'none'}` + (why ? ` (${why})` : ''));
     } catch (e) { console.warn('[osm] import crashed: ' + e.message); impJob.failed.push('internal'); }
     impJob.state = 'done'; impJob.current = ''; impJob.finishedAt = nowISO();
   }
